@@ -14584,6 +14584,52 @@ async def push_test_self(current_user: User = Depends(get_current_user)):
     return {"sent": sent, "subscriptions": subs}
 
 
+@api_router.get("/admin/email-diagnostics")
+async def admin_email_diagnostics(current_user: User = Depends(require_admin_or_support)):
+    """Admin: check the stored email credentials against Resend and SendGrid.
+    Returns the provider answer plus safe key details (no secret values)."""
+    keys = await _get_integration_keys()
+    rk = (keys.get("resend_api_key") or "")
+    sk = (keys.get("sendgrid_api_key") or "")
+    out: Dict[str, Any] = {
+        "email_provider": keys.get("email_provider") or "resend",
+        "resend_from_email": keys.get("resend_from_email"),
+        "sendgrid_from_email": keys.get("sendgrid_from_email"),
+        "resend_key": {
+            "length": len(rk),
+            "prefix": rk[:4],
+            "has_space": any(c.isspace() for c in rk),
+            "has_mask_char": "•" in rk,
+        },
+        "sendgrid_key": {
+            "length": len(sk),
+            "prefix": sk[:3],
+            "has_space": any(c.isspace() for c in sk),
+        },
+    }
+    if rk:
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as http:
+                r = await http.get(
+                    "https://api.resend.com/domains",
+                    headers={"Authorization": f"Bearer {rk}"},
+                )
+            out["resend_api"] = {"status": r.status_code, "body": (r.text or "")[:600]}
+        except Exception as e:
+            out["resend_api"] = {"error": str(e)}
+    if sk:
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as http:
+                r = await http.get(
+                    "https://api.sendgrid.com/v3/scopes",
+                    headers={"Authorization": f"Bearer {sk}"},
+                )
+            out["sendgrid_api"] = {"status": r.status_code, "body": (r.text or "")[:400]}
+        except Exception as e:
+            out["sendgrid_api"] = {"error": str(e)}
+    return out
+
+
 @api_router.get("/admin/integration-keys")
 async def get_integration_keys(current_user: User = Depends(require_admin)):
     """Admin: return masked integration keys + feature toggles."""
