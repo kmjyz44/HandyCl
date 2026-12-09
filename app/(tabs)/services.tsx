@@ -45,6 +45,8 @@ export default function Services() {
   const [categoryModalVisible, setCategoryModalVisible] = useState(false);
   const [editingCategory, setEditingCategory] = useState<any>(null);
   const [catName, setCatName] = useState('');
+  const [catId, setCatId] = useState('');
+  const [catParentId, setCatParentId] = useState('');
   const [catDescription, setCatDescription] = useState('');
   const [catCommission, setCatCommission] = useState('');
   const [catRecommendedPrice, setCatRecommendedPrice] = useState('');
@@ -174,6 +176,8 @@ export default function Services() {
       }
       setEditingCategory(full);
       setCatName(full.name);
+      setCatId(id || '');
+      setCatParentId(full.parent_id || '');
       setCatDescription(full.description || '');
       setCatCommission((full.commission_rate ?? 0).toString());
       setCatRecommendedPrice(
@@ -186,6 +190,8 @@ export default function Services() {
     } else {
       setEditingCategory(null);
       setCatName('');
+      setCatId('');
+      setCatParentId('');
       setCatDescription('');
       setCatCommission('15');
       setCatRecommendedPrice('');
@@ -220,10 +226,17 @@ export default function Services() {
       }
     }
 
+    const slugRaw = catId.trim();
+    if (slugRaw && !/^[A-Za-z0-9_-]+$/.test(slugRaw)) {
+      setCatFormError('Category ID can use only letters, numbers, - and _');
+      return;
+    }
+
     setCatSaving(true);
     try {
       const data: any = {
         name: catName.trim(),
+        parent_id: catParentId || null,
         description: catDescription,
         commission_rate: commissionVal,
         recommended_price: recommendedVal,
@@ -236,6 +249,7 @@ export default function Services() {
       if (editingCategory) {
         await api.updateCategory(editingCategory.category_id || editingCategory.id, data);
       } else {
+        if (slugRaw) data.category_id = slugRaw;
         await api.createCategory(data);
       }
 
@@ -281,6 +295,27 @@ export default function Services() {
       showAlert('Error', error?.response?.data?.detail || error.message || 'Failed to toggle');
     }
   };
+
+  // Parent categories stay on top, each followed by its subcategories.
+  const orderedCategories = React.useMemo(() => {
+    const idOf = (c: any) => c.category_id || c.id;
+    const top = categories.filter((c) => !c.parent_id);
+    const subs = categories.filter((c) => c.parent_id);
+    const rows: any[] = [];
+    top.forEach((parent) => {
+      rows.push(parent);
+      subs.filter((s) => s.parent_id === idOf(parent)).forEach((s) => rows.push(s));
+    });
+    subs.forEach((s) => {
+      if (!rows.includes(s)) rows.push(s);
+    });
+    return rows;
+  }, [categories]);
+
+  const topCategories = React.useMemo(
+    () => categories.filter((c) => !c.parent_id),
+    [categories]
+  );
 
   const pickImage = async (type: 'service' | 'category') => {
     const result = await ImagePicker.launchImageLibraryAsync({
@@ -392,8 +427,11 @@ export default function Services() {
             </View>
           ))
         ) : (
-          categories.map((cat) => (
-            <View key={cat.category_id || cat.id} style={styles.card}>
+          orderedCategories.map((cat) => (
+            <View
+              key={cat.category_id || cat.id}
+              style={[styles.card, cat.parent_id ? styles.subCard : null]}
+            >
               {cat.image ? (
                 <Image source={{ uri: cat.image }} style={styles.cardCover} />
               ) : null}
@@ -406,6 +444,10 @@ export default function Services() {
                   Recommended: ${cat.recommended_price}
                 </Text>
               ) : null}
+              <Text style={styles.idText}>
+                ID: {cat.category_id || cat.id}
+                {cat.parent_id ? ' · Subcategory' : ''}
+              </Text>
               <Text style={styles.cardSub}>{cat.description || 'No description'}</Text>
               {cat.is_active === false ? (
                 <Text style={styles.inactiveBadge}>Inactive</Text>
@@ -492,6 +534,51 @@ export default function Services() {
               onChangeText={setCatName}
               placeholder="e.g. Cleaning"
             />
+
+            <Text style={styles.label}>Category ID</Text>
+            {editingCategory ? (
+              <Text style={styles.readonlyValue} data-testid="cat-id-readonly">
+                {catId || '—'}
+              </Text>
+            ) : (
+              <TextInput
+                style={styles.input}
+                value={catId}
+                onChangeText={setCatId}
+                placeholder="e.g. security_access"
+                autoCapitalize="none"
+                autoCorrect={false}
+                data-testid="cat-id-input"
+              />
+            )}
+            <Text style={styles.helperText}>
+              {editingCategory
+                ? 'The ID cannot change after you create the category.'
+                : 'Optional. Letters, numbers, - and _ only. If you leave it empty, the app makes an ID.'}
+            </Text>
+
+            <Text style={styles.label}>Parent Category</Text>
+            <View style={styles.pickerContainer}>
+              <Picker
+                selectedValue={catParentId}
+                onValueChange={setCatParentId}
+                data-testid="cat-parent-picker"
+              >
+                <Picker.Item label="None — top-level category" value="" />
+                {topCategories
+                  .filter((c) => (c.category_id || c.id) !== catId)
+                  .map((c) => (
+                    <Picker.Item
+                      key={c.category_id || c.id}
+                      label={c.name}
+                      value={c.category_id || c.id}
+                    />
+                  ))}
+              </Picker>
+            </View>
+            <Text style={styles.helperText}>
+              Pick a category to make this a subcategory of it.
+            </Text>
 
             <Text style={styles.label}>Platform Commission (%)</Text>
             <TextInput
@@ -599,6 +686,9 @@ const styles = StyleSheet.create({
   cardHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 5 },
   cardTitle: { fontSize: 18, fontWeight: 'bold' },
   cardSub: { color: '#6b7280', marginBottom: 10 },
+  subCard: { marginLeft: 16, borderLeftWidth: 3, borderLeftColor: '#93c5fd' },
+  idText: { color: '#9ca3af', fontSize: 12, marginBottom: 4 },
+  readonlyValue: { fontSize: 16, color: '#111827', paddingVertical: 12, marginBottom: 8 },
   cardActions: { flexDirection: 'row', justifyContent: 'flex-end' },
   actionBtn: { marginLeft: 20 },
   priceText: { color: '#059669', fontWeight: 'bold' },

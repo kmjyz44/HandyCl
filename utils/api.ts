@@ -332,12 +332,12 @@ export const api = {
     return res.data;
   },
 
-  createCategory: async (data: { name: string; description?: string; icon?: string; image?: string; parent_id?: string; commission_rate?: number; recommended_price?: number }) => {
+  createCategory: async (data: { name: string; category_id?: string; description?: string; icon?: string; image?: string; parent_id?: string | null; commission_rate?: number; recommended_price?: number }) => {
     const res = await client.post('/admin/categories', data);
     return res.data;
   },
 
-  updateCategory: async (id: string, data: { name?: string; description?: string; icon?: string; image?: string; commission_rate?: number; recommended_price?: number; is_active?: boolean }) => {
+  updateCategory: async (id: string, data: { name?: string; description?: string; icon?: string; image?: string; parent_id?: string | null; commission_rate?: number; recommended_price?: number; is_active?: boolean }) => {
     const res = await client.put(`/admin/categories/${id}`, data);
     return res.data;
   },

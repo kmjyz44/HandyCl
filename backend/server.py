@@ -10464,6 +10464,7 @@ async def validate_promo_code(code: str, amount: float, current_user: User = Dep
 
 class CategoryCreateRequest(BaseModel):
     name: str
+    category_id: Optional[str] = None  # optional custom slug, e.g. security_access
     description: Optional[str] = None
     icon: Optional[str] = None
     image: Optional[str] = None  # base64 data URL for cover photo
@@ -10564,13 +10565,29 @@ async def create_category(
 ):
     """Admin creates a category. Accepts JSON body (supports base64 image)."""
     cat_id = f"cat_{uuid.uuid4().hex[:8]}"
+    if payload.category_id and payload.category_id.strip():
+        desired = re.sub(r"[^a-z0-9]+", "_", payload.category_id.strip().lower()).strip("_")
+        if not desired:
+            raise HTTPException(status_code=400, detail="Category ID must contain letters or numbers")
+        if await db.categories.find_one({"category_id": desired}):
+            raise HTTPException(status_code=400, detail=f"Category ID '{desired}' is already used")
+        cat_id = desired
+
+    parent_id = (payload.parent_id or "").strip() or None
+    if parent_id:
+        parent = await db.categories.find_one({"category_id": parent_id})
+        if not parent:
+            raise HTTPException(status_code=400, detail="Parent category not found")
+        if parent.get("parent_id"):
+            raise HTTPException(status_code=400, detail="Parent category is already a subcategory")
+
     category = {
         "category_id": cat_id,
         "name": payload.name,
         "description": payload.description,
         "icon": payload.icon,
         "image": payload.image,
-        "parent_id": payload.parent_id,
+        "parent_id": parent_id,
         "commission_rate": float(payload.commission_rate or 0.0),
         "recommended_price": float(payload.recommended_price) if payload.recommended_price is not None else None,
         "is_active": True,
@@ -10604,7 +10621,16 @@ async def update_category(
     if "image" in data:
         update_data["image"] = data["image"]
     if "parent_id" in data:
-        update_data["parent_id"] = data["parent_id"]
+        parent_id = (data["parent_id"] or "").strip() or None
+        if parent_id:
+            if parent_id == category_id:
+                raise HTTPException(status_code=400, detail="A category cannot be its own parent")
+            parent = await db.categories.find_one({"category_id": parent_id})
+            if not parent:
+                raise HTTPException(status_code=400, detail="Parent category not found")
+            if parent.get("parent_id"):
+                raise HTTPException(status_code=400, detail="Parent category is already a subcategory")
+        update_data["parent_id"] = parent_id
     if "commission_rate" in data and data["commission_rate"] is not None:
         update_data["commission_rate"] = float(data["commission_rate"])
     if "recommended_price" in data:
