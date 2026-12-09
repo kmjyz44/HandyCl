@@ -14624,9 +14624,31 @@ async def admin_email_diagnostics(current_user: User = Depends(require_admin_or_
                     "https://api.sendgrid.com/v3/scopes",
                     headers={"Authorization": f"Bearer {sk}"},
                 )
-            out["sendgrid_api"] = {"status": r.status_code, "body": (r.text or "")[:400]}
+            body_txt = r.text or ""
+            out["sendgrid_api"] = {
+                "status": r.status_code,
+                "can_send_mail": '"mail.send"' in body_txt,
+                "body": body_txt[:400],
+            }
         except Exception as e:
             out["sendgrid_api"] = {"error": str(e)}
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as http:
+                r2 = await http.get(
+                    "https://api.sendgrid.com/v3/verified_senders",
+                    headers={"Authorization": f"Bearer {sk}"},
+                )
+            if r2.status_code == 200:
+                data = r2.json() or {}
+                results = data.get("results") or []
+                out["sendgrid_verified_senders"] = [
+                    {"from_email": s.get("from_email"), "verified": s.get("verified"), "nickname": s.get("nickname")}
+                    for s in results
+                ][:20]
+            else:
+                out["sendgrid_verified_senders"] = {"status": r2.status_code, "body": (r2.text or "")[:200]}
+        except Exception as e:
+            out["sendgrid_verified_senders"] = {"error": str(e)}
     return out
 
 
