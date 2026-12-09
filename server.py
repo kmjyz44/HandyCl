@@ -1580,16 +1580,16 @@ async def _send_email_sendgrid(to_email: str, subject: str, body_text: str) -> b
         return False
 
 
-async def _send_email_resend(to_email: str, subject: str, body_text: str) -> bool:
-    """Send an email via Resend (https://api.resend.com/emails). Returns True on success."""
+async def _resend_send(to_email: str, subject: str, body_text: str) -> tuple:
+    """Send via Resend. Returns (ok, error_text)."""
     if not to_email:
-        return False
+        return False, "No recipient email"
     keys = await _get_integration_keys()
     api_key = keys.get("resend_api_key")
     from_email = keys.get("resend_from_email") or "Ono-Fix <support@ono-fix.com>"
     if not api_key:
         logger.info("Resend not configured — skipping email to %s", to_email)
-        return False
+        return False, "Resend API key is missing"
     html = "<p>" + (body_text or "").replace("\n", "<br>") + "</p>"
     try:
         async with httpx.AsyncClient(timeout=10.0) as http:
@@ -1600,12 +1600,18 @@ async def _send_email_resend(to_email: str, subject: str, body_text: str) -> boo
             )
         if r.status_code >= 400:
             logger.warning("Resend email failed %s: %s", r.status_code, r.text[:300])
-            return False
+            return False, f"Resend {r.status_code}: {r.text[:200]}"
         logger.info("Resend email sent to %s", to_email)
-        return True
+        return True, None
     except Exception as e:
         logger.warning("Resend email error: %s", e)
-        return False
+        return False, f"Resend error: {e}"
+
+
+async def _send_email_resend(to_email: str, subject: str, body_text: str) -> bool:
+    """Send an email via Resend (https://api.resend.com/emails). Returns True on success."""
+    ok, _ = await _resend_send(to_email, subject, body_text)
+    return ok
 
 
 async def _send_email(to_email: str, subject: str, body_text: str) -> bool:
@@ -1625,6 +1631,31 @@ async def _send_email(to_email: str, subject: str, body_text: str) -> bool:
                 return True
     logger.info("No email provider sent message to %s (provider=%s)", to_email, provider)
     return False
+
+
+async def _send_email_diagnostic(to_email: str, subject: str, body_text: str) -> Dict[str, Any]:
+    """Try the configured providers and return the reason a send failed."""
+    keys = await _get_integration_keys()
+    provider = (keys.get("email_provider") or "resend").lower()
+    order = ["resend", "sendgrid"] if provider != "sendgrid" else ["sendgrid", "resend"]
+    errors: List[str] = []
+    for p in order:
+        if p == "resend" and keys.get("resend_api_key"):
+            ok, err = await _resend_send(to_email, subject, body_text)
+            if ok:
+                return {"sent": True, "provider": "resend", "to": to_email}
+            if err:
+                errors.append(err)
+        elif p == "sendgrid" and keys.get("sendgrid_api_key") and keys.get("sendgrid_from_email"):
+            ok = await _send_email_sendgrid(to_email, subject, body_text)
+            if ok:
+                return {"sent": True, "provider": "sendgrid", "to": to_email}
+            errors.append("SendGrid: delivery failed (check the sender email and API key)")
+    return {
+        "sent": False,
+        "to": to_email,
+        "error": "; ".join(errors) if errors else "No email provider is configured. Add a Resend or SendGrid key in Integrations.",
+    }
 
 
 async def _send_email_now(to_email: str, subject: str, body_text: str) -> bool:
@@ -13646,15 +13677,11 @@ async def test_support_notify(
     status = await _support_notify_status()
     result: Dict[str, Any] = {}
     if settings.get("email"):
-        if status.get("email_ready"):
-            ok = await _send_email_now(
-                settings.get("email_address") or "support@ono-fix.com",
-                "[Ono-Fix] Test support alert",
-                "This is a test alert from the support inbox settings.\nIf you see it, email alerts work.",
-            )
-            result["email"] = {"sent": bool(ok), "to": settings.get("email_address")}
-        else:
-            result["email"] = {"sent": False, "error": "Add a Resend or SendGrid API key in Integrations"}
+        result["email"] = await _send_email_diagnostic(
+            settings.get("email_address") or "support@ono-fix.com",
+            "[Ono-Fix] Test support alert",
+            "This is a test alert from the support inbox settings.\nIf you see it, email alerts work.",
+        )
     if settings.get("push"):
         sent = await _send_web_push(
             current_user.user_id, "Ono-Fix — test", "Support alerts work on this device.",
