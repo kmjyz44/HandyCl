@@ -1549,16 +1549,22 @@ async def _get_integration_keys() -> Dict[str, Any]:
 async def _send_email_sendgrid(to_email: str, subject: str, body_text: str) -> bool:
     """Send an email via SendGrid. Returns True on success, False on any failure.
     Never raises — notifications must not break the main request flow."""
+    ok, _ = await _sendgrid_send(to_email, subject, body_text)
+    return ok
+
+
+async def _sendgrid_send(to_email: str, subject: str, body_text: str) -> tuple:
+    """Send via SendGrid. Returns (ok, error_text)."""
     if not to_email:
-        return False
+        return False, "No recipient email"
     keys = await _get_integration_keys()
     if not keys.get("enable_email_notifications", True):
-        return False
+        return False, "Email notifications are turned off in Integrations"
     api_key = keys.get("sendgrid_api_key")
     from_email = keys.get("sendgrid_from_email")
     if not api_key or not from_email:
         logger.info("SendGrid not configured — skipping email to %s", to_email)
-        return False
+        return False, "SendGrid API key or from email is missing"
     try:
         async with httpx.AsyncClient(timeout=10.0) as http:
             r = await http.post(
@@ -1572,12 +1578,12 @@ async def _send_email_sendgrid(to_email: str, subject: str, body_text: str) -> b
             )
         if r.status_code >= 400:
             logger.warning("SendGrid email failed %s: %s", r.status_code, r.text[:200])
-            return False
+            return False, f"SendGrid {r.status_code}: {r.text[:200]}"
         logger.info("SendGrid email sent to %s", to_email)
-        return True
+        return True, None
     except Exception as e:
         logger.warning("SendGrid email error: %s", e)
-        return False
+        return False, f"SendGrid error: {e}"
 
 
 async def _resend_send(to_email: str, subject: str, body_text: str) -> tuple:
@@ -1647,10 +1653,11 @@ async def _send_email_diagnostic(to_email: str, subject: str, body_text: str) ->
             if err:
                 errors.append(err)
         elif p == "sendgrid" and keys.get("sendgrid_api_key") and keys.get("sendgrid_from_email"):
-            ok = await _send_email_sendgrid(to_email, subject, body_text)
+            ok, err = await _sendgrid_send(to_email, subject, body_text)
             if ok:
                 return {"sent": True, "provider": "sendgrid", "to": to_email}
-            errors.append("SendGrid: delivery failed (check the sender email and API key)")
+            if err:
+                errors.append(err)
     return {
         "sent": False,
         "to": to_email,
