@@ -46,6 +46,7 @@ build/
 !public/*.png
 !assets/images/hero/*.jpg
 !assets/images/categories/*.jpg
+!assets/images/corp/*.jpg
 
 **/*.tar
 **/*.tar.gz

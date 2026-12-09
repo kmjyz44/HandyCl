@@ -49,8 +49,11 @@ const LOCAL_COVERS: Record<string, any> = {
   outdoor: require('../../assets/images/categories/outdoor.jpg'),
   personal: require('../../assets/images/categories/personal.jpg'),
   it_tech: require('../../assets/images/categories/it_tech.jpg'),
-  events: require('../../assets/images/categories/events.jpg'),
-  other: require('../../assets/images/categories/other.jpg'),
+  events:            require('../../assets/images/categories/events.jpg'),
+  security_access:   require('../../assets/images/categories/security_access.jpg'),
+  networking:        require('../../assets/images/categories/networking.jpg'),
+  smart_home:        require('../../assets/images/categories/smart_home.jpg'),
+  other:             require('../../assets/images/categories/other.jpg'),
 };
 
 const KEYWORD_COVERS: { kw: string[]; url: string }[] = [
@@ -103,6 +106,21 @@ const SKILL_CATEGORIES = [
     id: 'events', name: 'Events & Parties', icon: 'balloon-outline' as const,
     color: '#9333ea', bg: '#faf5ff',
     skills: ['Event setup', 'Photography', 'Kitchen help', 'Bartending'],
+  },
+  {
+    id: 'security_access', name: 'Security & Access Control', icon: 'shield-checkmark-outline' as const,
+    color: '#1d4ed8', bg: '#eff6ff',
+    skills: ['Smart Lock Installation', 'Access Control Systems', 'Burglar Alarm Systems', 'Video Doorbell Installation', 'Intercom Systems', 'Security System Troubleshooting'],
+  },
+  {
+    id: 'networking', name: 'Networking & Wi-Fi', icon: 'wifi-outline' as const,
+    color: '#0f766e', bg: '#f0fdfa',
+    skills: ['Wi-Fi Access Point Installation', 'Ethernet & LAN Cabling', 'Network Equipment Installation', 'Network Troubleshooting', 'Wi-Fi Dead Zone Fix'],
+  },
+  {
+    id: 'smart_home', name: 'Smart Home', icon: 'home-outline' as const,
+    color: '#7c3aed', bg: '#f5f3ff',
+    skills: ['Smart Home Installation', 'Smart Device Setup'],
   },
   {
     id: 'other', name: 'Other', icon: 'ellipsis-horizontal-outline' as const,
@@ -1284,7 +1302,10 @@ export default function HomeScreen() {
         bg: '#f1f5f9',
         skills: [], // admin-created categories use generic "Describe your task" flow
       }));
-    return [...SKILL_CATEGORIES, ...dbOnly];
+    // "Other" stays last so the corporate card sits right next to it.
+    const builtinMain = SKILL_CATEGORIES.filter(c => c.id !== 'other');
+    const otherCat = SKILL_CATEGORIES.find(c => c.id === 'other')!;
+    return [...builtinMain, ...dbOnly, otherCat];
   }, [dbCategories]);
 
   const filteredCategories = mergedCategories.filter(c =>
@@ -1603,6 +1624,26 @@ export default function HomeScreen() {
                 </TouchableOpacity>
               );
             })}
+            {searchQuery.trim() === '' ? (
+              <TouchableOpacity
+                style={[s.corpCard, winW >= 760 && { width: Math.floor((winW - 32 - 24) / 3), aspectRatio: 1.55 }]}
+                activeOpacity={0.85}
+                onPress={() => router.push('/corporate' as any)}
+                data-testid="corporate-banner"
+              >
+                <Image source={require('../../assets/images/corp/property-managers.jpg')} style={s.corpCardImg} />
+                {Platform.OS === 'web'
+                  ? React.createElement('div', { style: { position: 'absolute', inset: 0, backgroundImage: 'linear-gradient(180deg, rgba(15,23,42,0) 40%, rgba(15,23,42,0.82) 100%)' } })
+                  : <View style={s.corpCardOverlay} />}
+                <View style={s.corpCardBadge}>
+                  <Ionicons name="business" size={16} color="#1d4ed8" />
+                </View>
+                <View style={s.corpCardTextWrap}>
+                  <Text style={s.corpCardName} numberOfLines={2}>For Property Managers</Text>
+                  <Text style={s.corpCardCount}>One platform, many local pros</Text>
+                </View>
+              </TouchableOpacity>
+            ) : null}
           </View>
 
           {searchQuery.trim() !== '' && filteredCategories.length === 0 ? (
@@ -3445,6 +3486,13 @@ const s = StyleSheet.create({
   stepTitleSm: { fontSize: 15, fontWeight: '700', color: '#111827', marginBottom: 2 },
   stepDesc: { fontSize: 13, color: '#6b7280', lineHeight: 18 },
 
+  corpCard: { width: '48%', aspectRatio: 1.2, borderRadius: 18, overflow: 'hidden', position: 'relative', backgroundColor: '#e5e7eb', elevation: 2 },
+  corpCardImg: { width: '100%', height: '100%', resizeMode: 'cover' },
+  corpCardOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.35)' },
+  corpCardBadge: { position: 'absolute', top: 10, left: 10, backgroundColor: '#fff', borderRadius: 999, width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
+  corpCardTextWrap: { position: 'absolute', left: 12, right: 12, bottom: 12 },
+  corpCardName: { color: '#fff', fontSize: 16, fontWeight: '800', lineHeight: 20, textShadowColor: 'rgba(0,0,0,0.4)', textShadowRadius: 4 },
+  corpCardCount: { color: 'rgba(255,255,255,0.92)', fontSize: 12, fontWeight: '600', marginTop: 2 },
   registerBanner: { flexDirection: 'row', gap: 10, backgroundColor: '#dbeafe', borderColor: '#bfdbfe', borderWidth: 1, padding: 14, borderRadius: 12, marginTop: 12, alignItems: 'flex-start' },
   registerBannerTitle: { fontSize: 15, fontWeight: '700', color: '#1d4ed8', marginBottom: 4 },
   registerBannerText: { fontSize: 13, color: '#1e40af', lineHeight: 18 },

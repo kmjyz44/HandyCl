@@ -20,6 +20,7 @@ export const FOOTER_LINKS: FooterLink[] = [
   { label: 'FAQ', route: '/help-center' },
   { label: 'Support', route: '/help-center' },
   { label: 'Contact Us', route: '/contact' },
+  { label: 'For Property Managers', route: '/corporate' },
   { label: 'Refund & Cancellation', route: '/refund-policy' },
   { label: 'Privacy Policy', route: '/privacy' },
   { label: 'Terms of Service', route: '/terms' },
