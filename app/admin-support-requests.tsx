@@ -294,19 +294,29 @@ export default function AdminSupportRequests() {
                       data-testid="notify-email-switch"
                     />
                   </View>
-                  <TextInput
-                    value={notify.email_address || ''}
-                    onChangeText={(t) => setNotify((prev: any) => ({ ...prev, email_address: t }))}
-                    onEndEditing={() => { if ((notify.email_address || '').trim()) saveNotify({ email_address: (notify.email_address || '').trim() }); }}
-                    placeholder="support@ono-fix.com"
-                    autoCapitalize="none"
-                    keyboardType="email-address"
-                    style={styles.chanInput}
-                    data-testid="notify-email-address"
-                  />
+                  <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                    <TextInput
+                      value={notify.email_address || ''}
+                      onChangeText={(t) => setNotify((prev: any) => ({ ...prev, email_address: t }))}
+                      onEndEditing={() => { if ((notify.email_address || '').trim()) saveNotify({ email_address: (notify.email_address || '').trim() }); }}
+                      placeholder="support@ono-fix.com"
+                      autoCapitalize="none"
+                      keyboardType="email-address"
+                      style={[styles.chanInput, { flex: 1 }]}
+                      data-testid="notify-email-address"
+                    />
+                    <TouchableOpacity
+                      style={[styles.smallBtn, notifySaving === 'email_address' && { opacity: 0.5 }]}
+                      onPress={() => { if ((notify.email_address || '').trim()) saveNotify({ email_address: (notify.email_address || '').trim() }); }}
+                      disabled={notifySaving === 'email_address'}
+                      data-testid="notify-email-save"
+                    >
+                      <Text style={styles.smallBtnText}>Save</Text>
+                    </TouchableOpacity>
+                  </View>
                   <Text style={[styles.chanState, { color: notifyStatus.email_ready ? '#16a34a' : '#dc2626' }]}>
                     {notifyStatus.email_ready
-                      ? 'Resend or SendGrid is configured. Tap outside the field to save the address.'
+                      ? 'A sender is configured. Press Save to keep a new address.'
                       : 'No email sender yet. Add a Resend or SendGrid key in Integrations.'}
                   </Text>
                   {!notifyStatus.email_ready && (
