@@ -133,6 +133,8 @@ export default function TaskDetail() {
   const [manualInstructions, setManualInstructions] = useState<any>(null);
   // Tip the client decides to include with the manual payment (added on top of executor amount)
   const [manualTip, setManualTip] = useState<number>(0);
+  // Text of the "other amount" field. When it has a value, it defines manualTip.
+  const [customTipText, setCustomTipText] = useState('');
   // Finix card / wallet payment (web only)
   const [showFinix, setShowFinix] = useState(false);
   const [finixProcessing, setFinixProcessing] = useState(false);
@@ -392,6 +394,7 @@ export default function TaskDetail() {
         const inst = await api.getManualInstructions(bookingId, method);
         setManualInstructions(inst);
         setManualTip(0);
+        setCustomTipText('');
         setShowManualSplit(true);
       } catch (e: any) {
         showAlert('Error', e?.response?.data?.detail || 'Could not load payment details');
@@ -430,12 +433,13 @@ export default function TaskDetail() {
       });
       setShowManualSplit(false);
       setShowPayment(false);
-      const tipMsg = manualTip > 0 ? ` Your tip of +$${manualTip} is included in the transfer to the pro.` : '';
+      const tipMsg = manualTip > 0 ? ` Your tip of +$${manualTip.toFixed(2)} is included in the transfer to the pro.` : '';
       Alert.alert(
         'Thank you!',
         `The admin will verify your transfer and confirm the payment.${tipMsg} You will be notified. Please leave a review for the pro.`,
       );
       setManualTip(0);
+      setCustomTipText('');
       try { await loadTask(); } catch (_) {}
       // Auto-open the review modal so client can rate the executor immediately
       setTimeout(() => setShowReview(true), 350);
@@ -1703,8 +1707,8 @@ export default function TaskDetail() {
                   Add an amount above the rate — 100% goes to the pro together with the main transfer.
                 </Text>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                  {[0, 50, 100, 200, 500].map(val => {
-                    const active = manualTip === val;
+                  {[0, 5, 10, 20, 50, 100, 200, 500].map(val => {
+                    const active = !customTipText && manualTip === val;
                     return (
                       <TouchableOpacity
                         key={`tip-${val}`}
@@ -1714,7 +1718,7 @@ export default function TaskDetail() {
                           borderColor: active ? '#f59e0b' : '#fcd34d',
                           backgroundColor: active ? '#f59e0b' : '#fff',
                         }}
-                        onPress={() => setManualTip(val)}
+                        onPress={() => { setCustomTipText(''); setManualTip(val); }}
                         data-testid={`manual-tip-${val}`}
                       >
                         <Text style={{
@@ -1727,6 +1731,59 @@ export default function TaskDetail() {
                     );
                   })}
                 </View>
+
+                {/* Own tip amount */}
+                <Text style={{ fontSize: 12, fontWeight: '700', color: '#92400e', marginTop: 12, marginBottom: 6 }}>
+                  Or enter your own amount
+                </Text>
+                <View
+                  style={{
+                    flexDirection: 'row', alignItems: 'center',
+                    backgroundColor: '#fff', borderRadius: 10,
+                    borderWidth: 1.5, borderColor: customTipText ? '#f59e0b' : '#fcd34d',
+                    paddingHorizontal: 12,
+                  }}
+                >
+                  <Text style={{ fontSize: 15, fontWeight: '700', color: '#92400e', marginRight: 4 }}>$</Text>
+                  <TextInput
+                    value={customTipText}
+                    onChangeText={(text) => {
+                      // Digits and one decimal point, at most 2 decimals. Empty = no custom tip.
+                      let clean = text.replace(/[^0-9.]/g, '');
+                      const parts = clean.split('.');
+                      if (parts.length > 2) clean = `${parts[0]}.${parts.slice(1).join('')}`;
+                      if (clean.includes('.')) {
+                        const [intPart, decPart] = clean.split('.');
+                        clean = `${intPart.slice(0, 6)}.${decPart.slice(0, 2)}`;
+                      } else {
+                        clean = clean.slice(0, 6);
+                      }
+                      setCustomTipText(clean);
+                      const parsed = parseFloat(clean);
+                      setManualTip(Number.isFinite(parsed) && parsed > 0 ? parsed : 0);
+                    }}
+                    keyboardType="decimal-pad"
+                    inputMode="decimal"
+                    placeholder="Other amount"
+                    placeholderTextColor="#d6a86a"
+                    style={{ flex: 1, paddingVertical: 10, fontSize: 14, fontWeight: '600', color: '#92400e' }}
+                    data-testid="manual-tip-custom-input"
+                  />
+                  {customTipText !== '' && (
+                    <TouchableOpacity
+                      onPress={() => { setCustomTipText(''); setManualTip(0); }}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      data-testid="manual-tip-custom-clear"
+                    >
+                      <Ionicons name="close-circle" size={18} color="#d97706" />
+                    </TouchableOpacity>
+                  )}
+                </View>
+                {manualTip > 0 && (
+                  <Text style={{ fontSize: 12, color: '#047857', fontWeight: '700', marginTop: 8 }}>
+                    Tip: +${manualTip.toFixed(2)} — the pro receives all of it.
+                  </Text>
+                )}
               </View>
 
               <Text style={{ fontSize: 12, color: '#6b7280', marginTop: 4, lineHeight: 17 }}>
