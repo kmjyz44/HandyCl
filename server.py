@@ -13486,7 +13486,7 @@ async def submit_support_request(data: SupportRequestCreate, request: Request):
         f"Request ID: {req_id}\n"
     )
     asyncio.create_task(
-        _send_email(admin_email, f"[Ono-Fix Support] {doc['subject']}", body)
+        _notify_admins_support_request(doc, f"[Ono-Fix Support] {doc['subject']}", body)
     )
     return {"ok": True, "request_id": req_id}
 
@@ -13527,6 +13527,157 @@ async def update_support_request(
     if not res.matched_count:
         raise HTTPException(status_code=404, detail="Not found")
     return {"ok": True}
+
+
+# ---------- Support inbox notification settings (email / push / telegram) ----------
+SUPPORT_NOTIFY_ROLES = ["admin", "moderator", "support"]
+
+
+async def _get_support_notify_settings() -> Dict[str, Any]:
+    """Which channels alert the team about a new support request."""
+    doc = await db.app_settings.find_one({"setting_id": "support_notify"}, {"_id": 0}) or {}
+    keys = await _get_integration_keys()
+    return {
+        "email": doc.get("email", True) is not False,
+        "push": doc.get("push", True) is not False,
+        "telegram": doc.get("telegram", True) is not False,
+        "email_address": (doc.get("email_address") or keys.get("support_email") or "support@ono-fix.com").strip(),
+    }
+
+
+async def _support_notify_status() -> Dict[str, Any]:
+    """What is ready on the server: email keys, VAPID keys + subscriptions, bot token."""
+    keys = await _get_integration_keys()
+    email_ready = bool(keys.get("resend_api_key") or keys.get("sendgrid_api_key"))
+    push_ready = bool(keys.get("vapid_private_key") and keys.get("vapid_public_key"))
+    token_ready = bool((keys.get("telegram_bot_token") or "").strip())
+    admin_ids = await _telegram_admin_chat_ids() if token_ready else []
+    admin_ids = [c for c in admin_ids if c]
+    push_devices = 0
+    try:
+        admins = await db.users.find(
+            {"role": {"$in": SUPPORT_NOTIFY_ROLES}}, {"_id": 0, "user_id": 1}
+        ).to_list(200)
+        ids = [a.get("user_id") for a in admins if a.get("user_id")]
+        if ids:
+            push_devices = await db.push_subscriptions.count_documents({"user_id": {"$in": ids}})
+    except Exception:
+        push_devices = 0
+    return {
+        "email_ready": email_ready,
+        "push_ready": push_ready,
+        "push_devices": push_devices,
+        "telegram_token_ready": token_ready,
+        "telegram_bot_username": keys.get("telegram_bot_username"),
+        "telegram_admin_chats": len(admin_ids),
+    }
+
+
+async def _notify_admins_support_request(doc: Dict[str, Any], subject: str, body: str) -> None:
+    """Best-effort alert about a new support request on the enabled channels."""
+    try:
+        settings = await _get_support_notify_settings()
+        if settings.get("email"):
+            await _send_email_now(settings.get("email_address") or "support@ono-fix.com", subject, body)
+        if settings.get("push"):
+            title = "New support request"
+            text = f"{doc.get('name') or 'Guest'}: {(doc.get('subject') or doc.get('message') or '')[:120]}"
+            admins = await db.users.find(
+                {"role": {"$in": SUPPORT_NOTIFY_ROLES}}, {"_id": 0, "user_id": 1}
+            ).to_list(200)
+            for a in admins:
+                uid = a.get("user_id")
+                if uid:
+                    try:
+                        await _send_web_push(uid, title, text, "/admin-support-requests")
+                    except Exception:
+                        pass
+        if settings.get("telegram"):
+            safe = (
+                body.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            )[:3500]
+            await _notify_admins_telegram(f"<b>New support request</b>\n{safe}")
+    except Exception as ex:
+        logger.warning("Support request notify failed: %s", ex)
+
+
+@api_router.get("/admin/support-notify")
+async def get_support_notify(current_user: User = Depends(require_admin_or_support)):
+    return {
+        "settings": await _get_support_notify_settings(),
+        "status": await _support_notify_status(),
+    }
+
+
+@api_router.put("/admin/support-notify")
+async def update_support_notify(
+    payload: Dict[str, Any] = Body(default={}),
+    current_user: User = Depends(require_admin_or_support),
+):
+    update: Dict[str, Any] = {}
+    for k in ("email", "push", "telegram"):
+        if k in payload and payload[k] is not None:
+            update[k] = bool(payload[k])
+    if "email_address" in payload and payload["email_address"] is not None:
+        addr = str(payload["email_address"]).strip()
+        if addr and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", addr):
+            raise HTTPException(status_code=422, detail="Invalid email address")
+        update["email_address"] = addr
+    if not update:
+        raise HTTPException(status_code=422, detail="Nothing to update")
+    update["updated_at"] = datetime.now(timezone.utc)
+    await db.app_settings.update_one(
+        {"setting_id": "support_notify"}, {"$set": update}, upsert=True
+    )
+    return {
+        "ok": True,
+        "settings": await _get_support_notify_settings(),
+        "status": await _support_notify_status(),
+    }
+
+
+@api_router.post("/admin/support-notify/test")
+async def test_support_notify(
+    payload: Dict[str, Any] = Body(default={}),
+    current_user: User = Depends(require_admin_or_support),
+):
+    """Send a test alert on each enabled channel and report what happened."""
+    settings = await _get_support_notify_settings()
+    status = await _support_notify_status()
+    result: Dict[str, Any] = {}
+    if settings.get("email"):
+        if status.get("email_ready"):
+            ok = await _send_email_now(
+                settings.get("email_address") or "support@ono-fix.com",
+                "[Ono-Fix] Test support alert",
+                "This is a test alert from the support inbox settings.\nIf you see it, email alerts work.",
+            )
+            result["email"] = {"sent": bool(ok), "to": settings.get("email_address")}
+        else:
+            result["email"] = {"sent": False, "error": "Add a Resend or SendGrid API key in Integrations"}
+    if settings.get("push"):
+        sent = await _send_web_push(
+            current_user.user_id, "Ono-Fix — test", "Support alerts work on this device.",
+            "/admin-support-requests",
+        )
+        if sent:
+            result["push"] = {"sent": True, "devices": sent}
+        elif not status.get("push_ready"):
+            result["push"] = {"sent": False, "error": "Add the VAPID keys in Integrations"}
+        else:
+            result["push"] = {"sent": False, "error": "This browser is not subscribed. Tap \"Enable push on this browser\"."}
+    if settings.get("telegram"):
+        if not status.get("telegram_token_ready"):
+            result["telegram"] = {"sent": False, "error": "Add the Telegram bot token in Integrations"}
+        elif not status.get("telegram_admin_chats"):
+            result["telegram"] = {"sent": False, "error": "No admin Telegram chat linked yet"}
+        else:
+            ok = await send_telegram_notification(
+                (await _telegram_admin_chat_ids() or [""])[0],
+                "<b>Ono-Fix — test</b>\nSupport alerts work in Telegram.",
+            )
+            result["telegram"] = {"sent": bool(ok)}
+    return {"ok": True, "result": result}
 
 
 # ==================== END HELP CENTER ====================

@@ -799,6 +799,19 @@ export const api = {
     const res = await client.put(`/admin/support-requests/${id}`, payload);
     return res.data;
   },
+  // Support inbox alert channels (email / push / telegram)
+  getSupportNotify: async () => {
+    const res = await client.get('/admin/support-notify');
+    return res.data;
+  },
+  updateSupportNotify: async (data: { email?: boolean; push?: boolean; telegram?: boolean; email_address?: string }) => {
+    const res = await client.put('/admin/support-notify', data);
+    return res.data;
+  },
+  testSupportNotify: async () => {
+    const res = await client.post('/admin/support-notify/test', {});
+    return res.data;
+  },
 
   // Tasks
   getProviderTasks: async () => {
