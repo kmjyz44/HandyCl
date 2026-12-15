@@ -10,6 +10,7 @@ const OG_IMAGE = `${SITE_URL}/onofix-og-v2.png`;
 
 // Optional analytics / verification (set in Netlify env at build time).
 const GA4_ID = process.env.EXPO_PUBLIC_GA4_ID || 'G-HVVD9QVZ98';
+const CLARITY_ID = process.env.EXPO_PUBLIC_CLARITY_ID || 'zt9q2hfafu';
 const GSC_VERIFICATION = process.env.EXPO_PUBLIC_GSC_VERIFICATION || '';
 
 const swReg = `
@@ -131,6 +132,15 @@ export default function Root({ children }: PropsWithChildren) {
               }}
             />
           </>
+        ) : null}
+
+        {/* Microsoft Clarity */}
+        {CLARITY_ID ? (
+          <script
+            dangerouslySetInnerHTML={{
+              __html: `(function(c,l,a,r,i,t,y){c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);})(window,document,"clarity","script",${JSON.stringify(CLARITY_ID)});`,
+            }}
+          />
         ) : null}
 
         <ScrollViewStyleReset />
