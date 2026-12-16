@@ -65,7 +65,7 @@ const s = StyleSheet.create({
   card: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 16, padding: 16, marginHorizontal: 16, marginBottom: 12, shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 10, shadowOffset: { width: 0, height: 4 } },
   head: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 10 },
   rocket: { width: 34, height: 34, borderRadius: 10, backgroundColor: '#eff6ff', alignItems: 'center', justifyContent: 'center' },
-  title: { fontSize: 15, fontWeight: '800', color: '#111827' },
+  title: { fontSize: 16, fontWeight: '800', color: '#ea580c' },
   sub: { fontSize: 12, color: '#6b7280', marginTop: 2 },
   pctBadge: { backgroundColor: '#eff6ff', borderRadius: 999, paddingVertical: 5, paddingHorizontal: 10 },
   pctText: { color: '#2563eb', fontWeight: '800', fontSize: 13 },
