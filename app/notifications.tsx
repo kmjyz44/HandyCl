@@ -22,6 +22,7 @@ const ICON_BY_TYPE: Record<string, keyof typeof Ionicons.glyphMap> = {
   task_on_the_way: 'car',
   task_started: 'hammer',
   payment_required: 'card',
+  chat_message: 'chatbubble-ellipses',
   default: 'notifications',
 };
 
@@ -32,6 +33,7 @@ const COLOR_BY_TYPE: Record<string, string> = {
   task_on_the_way: '#3b82f6',
   task_started: '#8b5cf6',
   payment_required: '#ec4899',
+  chat_message: '#2563eb',
   default: '#6b7280',
 };
 
@@ -106,6 +108,8 @@ export default function NotificationsScreen() {
       router.push(`/task-detail?id=${n.related_id}` as any);
     } else if (n.related_type === 'task' && n.related_id) {
       router.push(`/task-detail?id=${n.related_id}` as any);
+    } else if (n.related_type === 'chat') {
+      router.push('/support-chat' as any);
     }
   };
 

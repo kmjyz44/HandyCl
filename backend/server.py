@@ -2101,6 +2101,13 @@ async def notify_user(
         except Exception:
             _base = "https://ono-fix.com"
         link = f"{_base}/task-detail?id={related_id}"
+    elif related_type == "chat":
+        try:
+            _keys = await _get_integration_keys()
+            _base = (_keys.get("app_base_url") or "").strip().rstrip("/") or "https://ono-fix.com"
+        except Exception:
+            _base = "https://ono-fix.com"
+        link = f"{_base}/support-chat"
     if "email" in channels and _wants("email") and user_doc.get("email"):
         email_body = message if not link else f"{message}\n\nOpen it here: {link}"
         asyncio.create_task(_send_email(user_doc["email"], title, email_body))
@@ -2109,7 +2116,10 @@ async def notify_user(
         asyncio.create_task(_send_sms(user_doc["phone"], sms_body))
     # Web push — fire-and-forget; routes notification to /notifications by default
     if "push" in channels and _wants("push"):
-        push_url = f"/task-detail?id={related_id}" if link else None
+        if related_type == "chat":
+            push_url = "/support-chat"
+        else:
+            push_url = f"/task-detail?id={related_id}" if link else None
         asyncio.create_task(_send_web_push(user_id, title, message, push_url))
     if "telegram" in channels and _wants("telegram") and user_doc.get("telegram_chat_id"):
         tg_msg = f"<b>{title}</b>\n{message}"
@@ -4946,10 +4956,23 @@ async def send_message(message_data: MessageCreate, current_user: User = Depends
     )
 
     await db.messages.insert_one(message.dict())
+    _preview = (getattr(message_data, "text", None) or "[attachment]")[:300]
     if current_user.role not in [UserRole.ADMIN, UserRole.MODERATOR]:
-        _preview = (getattr(message_data, "text", None) or "[attachment]")[:200]
         asyncio.create_task(_notify_admins_telegram(
-            f"💬 <b>New chat message</b>\nFrom: {current_user.name} ({current_user.role})\n{_preview}"))
+            f"💬 <b>New chat message</b>\nFrom: {current_user.name} ({current_user.role})\n{_preview[:200]}"))
+    else:
+        # Admin/support -> user: notify the recipient by in-app + email + push +
+        # Telegram. Each channel is used only if it is set up in the user's account.
+        _to = getattr(message_data, "to_user_id", None)
+        if _to and _to != current_user.user_id:
+            _sender = (getattr(current_user, "name", None) or "").strip() or "Ono-Fix Support"
+            asyncio.create_task(notify_user(
+                _to, "chat_message",
+                f"New message from {_sender}",
+                _preview,
+                related_id=current_user.user_id, related_type="chat",
+                channels=["inapp", "email", "push", "telegram"],
+            ))
     return message.dict()
 
 @api_router.get("/messages")
