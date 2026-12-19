@@ -14828,18 +14828,40 @@ async def email_replies_setup(current_user: User = Depends(require_admin)):
     if not receiving:
         from_domain = _extract_email(keys.get("resend_from_email") or "").split("@")[-1]
         domain = from_domain if from_domain and not from_domain.endswith("resend.dev") else "ono-fix.com"
+        candidates = [f"{local}@{domain}" for local in ("replies", "chat-replies", "support-replies", "noreply-replies")]
         inbox = None
         try:
             async with httpx.AsyncClient(timeout=25.0) as http:
-                for local in ("replies", "chat-replies", "support-replies", "noreply-replies"):
-                    r = await http.post(
-                        "https://api.resend.com/inboxes", headers=auth,
-                        json={"email_address": f"{local}@{domain}", "name": "Ono-Fix Chat Replies", "forwarding": True},
-                    )
-                    if r.status_code in (200, 201):
-                        inbox = r.json() or {}
-                        break
-                    warnings.append(f"inbox {local}@{domain}: {r.status_code} {(r.text or '')[:180]}")
+                # Reuse an inbox that already exists for this domain (idempotent).
+                rl = await http.get("https://api.resend.com/inboxes", headers={"Authorization": f"Bearer {rk}"})
+                if rl.status_code == 200:
+                    for it in (rl.json() or {}).get("data") or []:
+                        if (it.get("email_address") or "").lower() in candidates:
+                            full = it
+                            iid = it.get("id")
+                            if iid:
+                                rg = await http.get(f"https://api.resend.com/inboxes/{iid}", headers={"Authorization": f"Bearer {rk}"})
+                                if rg.status_code == 200:
+                                    full = {**it, **(rg.json() or {})}
+                            if (full.get("receiving_address") or "").strip():
+                                inbox = full
+                                break
+                if not inbox:
+                    for addr in candidates:
+                        r = await http.post(
+                            "https://api.resend.com/inboxes", headers=auth,
+                            json={"email_address": addr, "name": "Ono-Fix Chat Replies", "forwarding": True},
+                        )
+                        if r.status_code in (200, 201):
+                            created = r.json() or {}
+                            inbox = created
+                            iid = created.get("id")
+                            if not (created.get("receiving_address") or "").strip() and iid:
+                                rg = await http.get(f"https://api.resend.com/inboxes/{iid}", headers={"Authorization": f"Bearer {rk}"})
+                                if rg.status_code == 200:
+                                    inbox = {**created, **(rg.json() or {})}
+                            break
+                        warnings.append(f"inbox {addr}: {r.status_code} {(r.text or '')[:180]}")
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"Resend request failed: {e}")
         if not inbox or not (inbox.get("receiving_address") or "").strip():
