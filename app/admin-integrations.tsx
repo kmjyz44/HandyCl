@@ -171,8 +171,29 @@ export default function AdminIntegrations() {
   const [soroBusy, setSoroBusy] = useState(false);
   const [soroEmbed, setSoroEmbed] = useState('');
   const [soroRss, setSoroRss] = useState('');
+  const [emailReplies, setEmailReplies] = useState<any>(null);
+  const [repliesBusy, setRepliesBusy] = useState(false);
 
-  useEffect(() => { load(); loadSoro(); }, []);
+  useEffect(() => { load(); loadSoro(); loadEmailReplies(); }, []);
+
+  const loadEmailReplies = async () => {
+    try { setEmailReplies(await api.adminGetEmailRepliesStatus()); } catch { /* ignore */ }
+  };
+
+  const setupEmailReplies = async () => {
+    setRepliesBusy(true);
+    try {
+      const res = await api.adminSetupEmailReplies();
+      await loadEmailReplies();
+      if (res?.webhook_registered) {
+        showAlert('Email replies connected', `Client email replies will now appear in the chat. Reply address: ${res.reply_address}`);
+      } else {
+        showAlert('Partly connected', `Reply address: ${res.reply_address}. The webhook was not registered — ${(res?.warnings || []).join('; ') || 'check Resend'}`);
+      }
+    } catch (e: any) {
+      showAlert('Error', e?.response?.data?.detail || 'Could not connect email replies');
+    } finally { setRepliesBusy(false); }
+  };
 
   const loadSoro = async () => {
     try { const d = await api.adminGetSoro(); setSoro(d); setSoroEmbed(d?.embed_url || ''); setSoroRss(d?.rss_url || ''); } catch { /* ignore */ }
@@ -531,6 +552,33 @@ export default function AdminIntegrations() {
           {soro?.configured ? (
             <Text style={[s.resultLine, { marginTop: 8 }]}>Tip: regenerating invalidates the old token — update it in Soro too.</Text>
           ) : null}
+        </View>
+
+        {/* ── Email replies → chat (Resend Inbound) ── */}
+        <View style={s.card} data-testid="email-replies-card">
+          <Text style={s.sectionTitle}>Email replies → chat</Text>
+          <Text style={s.sectionNote}>
+            When a client answers a chat email with "Reply", the answer is saved into the site chat so you see it in Users → Message.
+            Uses Resend Inbound (needs the Resend API key saved above).
+          </Text>
+          {emailReplies?.configured ? (
+            <Text style={[s.resultLine, { color: '#16a34a', fontWeight: '700' }]} data-testid="email-replies-status">
+              ✓ Connected — reply address: {emailReplies.reply_address}
+            </Text>
+          ) : (
+            <Text style={s.resultLine} data-testid="email-replies-status">Not connected yet.</Text>
+          )}
+          {emailReplies?.configured && emailReplies?.webhook_id ? (
+            <Text style={[s.resultLine, { color: '#16a34a' }]}>✓ Webhook registered</Text>
+          ) : null}
+          <TouchableOpacity
+            style={[s.testBtn, { backgroundColor: '#2563eb' }, repliesBusy && { opacity: 0.5 }]}
+            onPress={setupEmailReplies}
+            disabled={repliesBusy}
+            data-testid="email-replies-setup-btn"
+          >
+            {repliesBusy ? <ActivityIndicator color="#fff" /> : <Text style={s.testBtnText}>{emailReplies?.configured ? 'Re-check connection' : 'Connect email replies to chat'}</Text>}
+          </TouchableOpacity>
         </View>
 
         <TouchableOpacity style={[s.saveBtn, saving && { opacity: 0.5 }]} onPress={save} disabled={saving} data-testid="save-integrations-btn">

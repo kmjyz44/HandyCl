@@ -190,6 +190,16 @@ export const api = {
     return res.data;
   },
 
+  adminGetEmailRepliesStatus: async () => {
+    const res = await client.get('/admin/email-replies/status');
+    return res.data;
+  },
+
+  adminSetupEmailReplies: async () => {
+    const res = await client.post('/admin/email-replies/setup', {});
+    return res.data;
+  },
+
   adminTestSms: async (phone: string) => {
     const res = await client.post('/admin/test-sms', { phone });
     return res.data;

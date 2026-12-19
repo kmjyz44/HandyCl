@@ -14,6 +14,7 @@ import { Stack, useRouter } from 'expo-router';
 import { api } from '../utils/api';
 import { registerWebPush, pushDiagnosticInfo } from '../utils/webPush';
 import { showAlert } from '../utils/alert';
+import { useAuthStore } from '../store/authStore';
 
 const ICON_BY_TYPE: Record<string, keyof typeof Ionicons.glyphMap> = {
   booking_accepted: 'checkmark-circle',
@@ -48,6 +49,7 @@ function fmt(ts: string) {
 
 export default function NotificationsScreen() {
   const router = useRouter();
+  const { user } = useAuthStore();
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -109,7 +111,14 @@ export default function NotificationsScreen() {
     } else if (n.related_type === 'task' && n.related_id) {
       router.push(`/task-detail?id=${n.related_id}` as any);
     } else if (n.related_type === 'chat') {
-      router.push('/support-chat' as any);
+      const role = String(user?.role || '');
+      const isStaff = role === 'admin' || role === 'moderator' || role === 'support';
+      if (isStaff && n.related_id) {
+        const nm = String(n.title || '').replace(/^Email reply from /, '') || 'Client';
+        router.push(`/admin-chat?user_id=${n.related_id}&name=${encodeURIComponent(nm)}` as any);
+      } else {
+        router.push('/support-chat' as any);
+      }
     }
   };
 

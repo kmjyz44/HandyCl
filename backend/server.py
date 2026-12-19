@@ -1547,14 +1547,14 @@ async def _get_integration_keys() -> Dict[str, Any]:
         return {}
 
 
-async def _send_email_sendgrid(to_email: str, subject: str, body_text: str) -> bool:
+async def _send_email_sendgrid(to_email: str, subject: str, body_text: str, reply_to: Optional[str] = None) -> bool:
     """Send an email via SendGrid. Returns True on success, False on any failure.
     Never raises — notifications must not break the main request flow."""
-    ok, _ = await _sendgrid_send(to_email, subject, body_text)
+    ok, _ = await _sendgrid_send(to_email, subject, body_text, reply_to=reply_to)
     return ok
 
 
-async def _sendgrid_send(to_email: str, subject: str, body_text: str) -> tuple:
+async def _sendgrid_send(to_email: str, subject: str, body_text: str, reply_to: Optional[str] = None) -> tuple:
     """Send via SendGrid. Returns (ok, error_text)."""
     if not to_email:
         return False, "No recipient email"
@@ -1572,7 +1572,11 @@ async def _sendgrid_send(to_email: str, subject: str, body_text: str) -> tuple:
                 "https://api.sendgrid.com/v3/mail/send",
                 headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
                 json={
-                    "personalizations": [{"to": [{"email": to_email}], "subject": subject}],
+                    "personalizations": [{
+                        "to": [{"email": to_email}],
+                        "subject": subject,
+                        **(({"reply_to": {"email": reply_to}}) if reply_to else {}),
+                    }],
                     "from": {"email": from_email, "name": "Ono-Fix"},
                     "content": [{"type": "text/plain", "value": body_text}],
                 },
@@ -1587,7 +1591,7 @@ async def _sendgrid_send(to_email: str, subject: str, body_text: str) -> tuple:
         return False, f"SendGrid error: {e}"
 
 
-async def _resend_send(to_email: str, subject: str, body_text: str) -> tuple:
+async def _resend_send(to_email: str, subject: str, body_text: str, reply_to: Optional[str] = None) -> tuple:
     """Send via Resend. Returns (ok, error_text)."""
     if not to_email:
         return False, "No recipient email"
@@ -1603,7 +1607,8 @@ async def _resend_send(to_email: str, subject: str, body_text: str) -> tuple:
             r = await http.post(
                 "https://api.resend.com/emails",
                 headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json={"from": from_email, "to": [to_email], "subject": subject, "text": body_text, "html": html},
+                json={"from": from_email, "to": [to_email], "subject": subject, "text": body_text, "html": html,
+                      **(({"reply_to": reply_to}) if reply_to else {})},
             )
         if r.status_code >= 400:
             logger.warning("Resend email failed %s: %s", r.status_code, r.text[:300])
@@ -1615,13 +1620,13 @@ async def _resend_send(to_email: str, subject: str, body_text: str) -> tuple:
         return False, f"Resend error: {e}"
 
 
-async def _send_email_resend(to_email: str, subject: str, body_text: str) -> bool:
+async def _send_email_resend(to_email: str, subject: str, body_text: str, reply_to: Optional[str] = None) -> bool:
     """Send an email via Resend (https://api.resend.com/emails). Returns True on success."""
-    ok, _ = await _resend_send(to_email, subject, body_text)
+    ok, _ = await _resend_send(to_email, subject, body_text, reply_to=reply_to)
     return ok
 
 
-async def _send_email(to_email: str, subject: str, body_text: str) -> bool:
+async def _send_email(to_email: str, subject: str, body_text: str, reply_to: Optional[str] = None) -> bool:
     """Unified email sender. Provider selectable in admin (email_provider), Resend is default.
     Falls back to the other provider if the preferred one isn't configured."""
     keys = await _get_integration_keys()
@@ -1631,10 +1636,10 @@ async def _send_email(to_email: str, subject: str, body_text: str) -> bool:
     order = ["resend", "sendgrid"] if provider != "sendgrid" else ["sendgrid", "resend"]
     for p in order:
         if p == "resend" and keys.get("resend_api_key"):
-            if await _send_email_resend(to_email, subject, body_text):
+            if await _send_email_resend(to_email, subject, body_text, reply_to=reply_to):
                 return True
         elif p == "sendgrid" and keys.get("sendgrid_api_key") and keys.get("sendgrid_from_email"):
-            if await _send_email_sendgrid(to_email, subject, body_text):
+            if await _send_email_sendgrid(to_email, subject, body_text, reply_to=reply_to):
                 return True
     logger.info("No email provider sent message to %s (provider=%s)", to_email, provider)
     return False
@@ -1666,7 +1671,7 @@ async def _send_email_diagnostic(to_email: str, subject: str, body_text: str) ->
     }
 
 
-async def _send_email_now(to_email: str, subject: str, body_text: str) -> bool:
+async def _send_email_now(to_email: str, subject: str, body_text: str, reply_to: Optional[str] = None) -> bool:
     """Admin broadcast email sender. Same provider selection as _send_email but
     IGNORES the enable_email_notifications toggle (an explicit admin campaign
     must always attempt delivery)."""
@@ -1675,10 +1680,10 @@ async def _send_email_now(to_email: str, subject: str, body_text: str) -> bool:
     order = ["resend", "sendgrid"] if provider != "sendgrid" else ["sendgrid", "resend"]
     for p in order:
         if p == "resend" and keys.get("resend_api_key"):
-            if await _send_email_resend(to_email, subject, body_text):
+            if await _send_email_resend(to_email, subject, body_text, reply_to=reply_to):
                 return True
         elif p == "sendgrid" and keys.get("sendgrid_api_key") and keys.get("sendgrid_from_email"):
-            if await _send_email_sendgrid(to_email, subject, body_text):
+            if await _send_email_sendgrid(to_email, subject, body_text, reply_to=reply_to):
                 return True
     return False
 
@@ -2083,7 +2088,7 @@ async def notify_user(
     try:
         user_doc = await db.users.find_one(
             {"user_id": user_id},
-            {"_id": 0, "email": 1, "phone": 1, "telegram_chat_id": 1, "notification_prefs": 1},
+            {"_id": 0, "email": 1, "phone": 1, "role": 1, "telegram_chat_id": 1, "notification_prefs": 1},
         )
     except Exception:
         user_doc = None
@@ -2095,6 +2100,8 @@ async def notify_user(
     # Build an absolute deep link to the task/booking so recipients can tap
     # straight through to accept/confirm it.
     link = None
+    reply_to = None
+    _is_staff = user_doc.get("role") in ("admin", "moderator", "support")
     if related_id and related_type in ("task", "booking"):
         try:
             _keys = await _get_integration_keys()
@@ -2103,22 +2110,33 @@ async def notify_user(
             _base = "https://ono-fix.com"
         link = f"{_base}/task-detail?id={related_id}"
     elif related_type == "chat":
+        _keys = {}
         try:
             _keys = await _get_integration_keys()
             _base = (_keys.get("app_base_url") or "").strip().rstrip("/") or "https://ono-fix.com"
         except Exception:
             _base = "https://ono-fix.com"
-        link = f"{_base}/support-chat"
+        if _is_staff and related_id:
+            # Staff opening a chat notification go straight to the admin chat
+            # with that client.
+            link = f"{_base}/admin-chat?user_id={related_id}"
+        else:
+            link = f"{_base}/support-chat"
+            # Replies to the chat email are routed back into the chat.
+            reply_to = (_keys.get("chat_reply_address") or "").strip() or None
     if "email" in channels and _wants("email") and user_doc.get("email"):
-        email_body = message if not link else f"{message}\n\nOpen it here: {link}"
-        asyncio.create_task(_send_email(user_doc["email"], title, email_body))
+        if related_type == "chat" and reply_to:
+            email_body = f"{message}\n\nJust reply to this email to answer, or open the chat: {link}"
+        else:
+            email_body = message if not link else f"{message}\n\nOpen it here: {link}"
+        asyncio.create_task(_send_email(user_doc["email"], title, email_body, reply_to=reply_to))
     if "sms" in channels and _wants("sms") and user_doc.get("phone"):
         sms_body = f"{title}: {message}" if not link else f"{title}: {message} {link}"
         asyncio.create_task(_send_sms(user_doc["phone"], sms_body))
     # Web push — fire-and-forget; routes notification to /notifications by default
     if "push" in channels and _wants("push"):
         if related_type == "chat":
-            push_url = "/support-chat"
+            push_url = f"/admin-chat?user_id={related_id}" if (_is_staff and related_id) else "/support-chat"
         else:
             push_url = f"/task-detail?id={related_id}" if link else None
         asyncio.create_task(_send_web_push(user_id, title, message, push_url))
@@ -14742,6 +14760,214 @@ async def set_integration_keys(payload: IntegrationKeysUpdate, current_user: Use
         upsert=True,
     )
     return {"ok": True, "updated": list(update.keys())}
+
+
+# ==================== EMAIL REPLIES -> CHAT (Resend Inbound) ====================
+
+_EMAIL_ADDR_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+
+
+def _extract_email(value: str) -> str:
+    m = _EMAIL_ADDR_RE.search((value or "").strip())
+    return m.group(0).lower() if m else ""
+
+
+def _strip_html(html: str) -> str:
+    txt = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", html or "")
+    txt = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</tr>|</li>", "\n", txt)
+    txt = re.sub(r"<[^>]+>", " ", txt)
+    txt = (txt.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<")
+              .replace("&gt;", ">").replace("&quot;", '"').replace("&#39;", "'"))
+    return re.sub(r"[ \t]+", " ", txt)
+
+
+def _clean_email_reply(text: str) -> str:
+    """Cut the quoted original message / quoted lines from an email reply."""
+    t = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    for pat in (
+        r"\nOn [^\n]{0,200} wrote:\s*\n",
+        r"\n-{2,}\s*Original Message\s*-{2,}",
+        r"\nFrom:\s*[^\n]+\n(?:Sent|Date):",
+        r"\n_{5,}\s*\n",
+    ):
+        m = re.search(pat, t, flags=re.I)
+        if m and m.start() > 0:
+            t = t[:m.start()]
+    lines = [ln.rstrip() for ln in t.split("\n") if not ln.lstrip().startswith(">")]
+    t = "\n".join(lines)
+    return re.sub(r"\n{3,}", "\n\n", t).strip()
+
+
+@api_router.get("/admin/email-replies/status")
+async def email_replies_status(current_user: User = Depends(require_admin)):
+    """Admin: is the email-reply -> chat bridge connected?"""
+    keys = await _get_integration_keys()
+    return {
+        "configured": bool((keys.get("chat_reply_address") or "").strip()),
+        "reply_address": keys.get("chat_reply_address") or None,
+        "webhook_id": keys.get("chat_reply_webhook_id") or None,
+    }
+
+
+@api_router.post("/admin/email-replies/setup")
+async def email_replies_setup(current_user: User = Depends(require_admin)):
+    """Admin: connect client email replies to the site chat.
+    Creates (via the stored Resend key) an inbox with a forwarding/receiving
+    address and an `email.received` webhook pointing at /api/email/inbound.
+    Chat emails then get Reply-To = that address, so a client's email reply is
+    saved as a chat message from that client."""
+    keys = await _get_integration_keys()
+    rk = (keys.get("resend_api_key") or "").strip()
+    if not rk:
+        raise HTTPException(status_code=400, detail="Add the Resend API key first (Integrations -> Resend).")
+    base = (keys.get("app_base_url") or "").strip().rstrip("/") or "https://ono-fix.com"
+    auth = {"Authorization": f"Bearer {rk}", "Content-Type": "application/json"}
+    warnings: List[str] = []
+    receiving = (keys.get("chat_reply_address") or "").strip()
+    inbox_id = keys.get("chat_reply_inbox_id")
+    if not receiving:
+        from_domain = _extract_email(keys.get("resend_from_email") or "").split("@")[-1]
+        domain = from_domain if from_domain and not from_domain.endswith("resend.dev") else "ono-fix.com"
+        inbox = None
+        try:
+            async with httpx.AsyncClient(timeout=25.0) as http:
+                for local in ("replies", "chat-replies", "support-replies", "noreply-replies"):
+                    r = await http.post(
+                        "https://api.resend.com/inboxes", headers=auth,
+                        json={"email_address": f"{local}@{domain}", "name": "Ono-Fix Chat Replies", "forwarding": True},
+                    )
+                    if r.status_code in (200, 201):
+                        inbox = r.json() or {}
+                        break
+                    warnings.append(f"inbox {local}@{domain}: {r.status_code} {(r.text or '')[:180]}")
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Resend request failed: {e}")
+        if not inbox or not (inbox.get("receiving_address") or "").strip():
+            raise HTTPException(
+                status_code=400,
+                detail="Could not create the Resend inbox: " + ("; ".join(warnings) or "no receiving address returned"),
+            )
+        receiving = (inbox.get("receiving_address") or "").strip()
+        inbox_id = inbox.get("id")
+    webhook_id = keys.get("chat_reply_webhook_id")
+    endpoint_url = f"{base}/api/email/inbound"
+    try:
+        async with httpx.AsyncClient(timeout=25.0) as http:
+            if not webhook_id:
+                rl = await http.get("https://api.resend.com/webhooks", headers={"Authorization": f"Bearer {rk}"})
+                if rl.status_code == 200:
+                    for w in (rl.json() or {}).get("data") or []:
+                        if (w.get("endpoint") or "").rstrip("/") == endpoint_url:
+                            webhook_id = w.get("id")
+                            break
+            if not webhook_id:
+                rw = await http.post(
+                    "https://api.resend.com/webhooks", headers=auth,
+                    json={"endpoint": endpoint_url, "events": ["email.received"]},
+                )
+                if rw.status_code in (200, 201):
+                    webhook_id = (rw.json() or {}).get("id")
+                else:
+                    warnings.append(f"webhook: {rw.status_code} {(rw.text or '')[:180]}")
+    except Exception as e:
+        warnings.append(f"webhook: {e}")
+    update = {
+        "chat_reply_address": receiving,
+        "chat_reply_inbox_id": inbox_id,
+        "chat_reply_webhook_id": webhook_id,
+        "updated_at": datetime.now(timezone.utc),
+    }
+    await db.integration_keys.update_one(
+        {"setting_id": "integration_keys"},
+        {"$set": update, "$setOnInsert": {"setting_id": "integration_keys", "created_at": datetime.now(timezone.utc)}},
+        upsert=True,
+    )
+    return {
+        "ok": True,
+        "reply_address": receiving,
+        "webhook_registered": bool(webhook_id),
+        "warnings": warnings,
+    }
+
+
+@api_router.post("/email/inbound")
+async def resend_email_inbound(request: Request):
+    """Resend Inbound webhook (email.received). A client replied to a chat
+    notification email -> store the reply as a chat message from that client
+    and alert the admin."""
+    try:
+        payload = await request.json()
+    except Exception:
+        return {"ok": True}
+    if not isinstance(payload, dict) or payload.get("type") != "email.received":
+        return {"ok": True}
+    data = payload.get("data") or {}
+    email_id = data.get("email_id") or data.get("id")
+    if not email_id:
+        return {"ok": True}
+    try:
+        if await db.messages.find_one({"inbound_email_id": email_id}, {"_id": 0, "message_id": 1}):
+            return {"ok": True, "duplicate": True}
+        keys = await _get_integration_keys()
+        rk = (keys.get("resend_api_key") or "").strip()
+        if not rk:
+            return {"ok": True}
+        async with httpx.AsyncClient(timeout=25.0) as http:
+            r = await http.get(
+                f"https://api.resend.com/emails/receiving/{email_id}",
+                headers={"Authorization": f"Bearer {rk}"},
+            )
+        if r.status_code != 200:
+            logger.warning("Inbound email fetch failed %s: %s", r.status_code, (r.text or "")[:200])
+            return {"ok": True}
+        em = r.json() or {}
+        sender_email = _extract_email(em.get("from") or data.get("from") or "")
+        body = _clean_email_reply(em.get("text") or _strip_html(em.get("html") or ""))
+        if not body:
+            body = "(email reply without text)"
+        body = body[:4000]
+        user = None
+        if sender_email:
+            user = await db.users.find_one(_ci_email(sender_email), {"_id": 0, "user_id": 1, "name": 1, "role": 1})
+        admin = await db.users.find_one({"role": "admin"}, {"_id": 0, "user_id": 1, "name": 1})
+        if user and admin and user.get("user_id") != admin.get("user_id"):
+            doc = {
+                "message_id": f"message_{uuid.uuid4().hex[:12]}",
+                "from_user_id": user["user_id"],
+                "to_user_id": admin["user_id"],
+                "booking_id": None,
+                "text": body,
+                "image_url": None,
+                "read": False,
+                "created_at": datetime.now(timezone.utc),
+                "inbound_email_id": email_id,
+            }
+            await db.messages.insert_one(doc)
+            sender_name = (user.get("name") or sender_email or "Client").strip()
+            await notify_user(
+                admin["user_id"], "chat_message",
+                f"Email reply from {sender_name}",
+                body[:300],
+                related_id=user["user_id"], related_type="chat",
+                channels=["inapp", "email", "telegram", "push"],
+            )
+            return {"ok": True, "saved": True}
+        # Sender is not a registered user -> forward to the support inbox and
+        # add an in-app notification so nothing is lost.
+        se = (keys.get("support_email") or "Nexus.ss.llc@gmail.com").strip()
+        asyncio.create_task(_send_email_now(se, f"Email reply from {sender_email or 'unknown'}", body[:5000]))
+        if admin:
+            try:
+                await create_notification(
+                    admin["user_id"], "email_reply",
+                    f"Email reply from {sender_email or 'unknown'}", body[:300], None, None,
+                )
+            except Exception:
+                pass
+        return {"ok": True, "forwarded": True}
+    except Exception as e:
+        logger.warning("Inbound email handling failed: %s", e)
+        return {"ok": True}
 
 
 # ==================== TELEGRAM LINKING & WEBHOOK ====================
