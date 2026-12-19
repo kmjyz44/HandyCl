@@ -1,0 +1,25 @@
+name: Apply email replies patch
+on:
+  push:
+    branches: [email-replies-chat]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply patch and push
+        run: |
+          cat .github/erc_aa .github/erc_ab .github/erc_ac .github/erc_ad .github/erc_ae .github/erc_af .github/erc_ag .github/erc_ah > /tmp/er.xz
+          if xz -dc /tmp/er.xz > /tmp/email_replies.patch 2>/dev/null; then :; else base64 -d /tmp/er.xz | xz -dc > /tmp/email_replies.patch; fi
+          git apply --unidiff-zero --check /tmp/email_replies.patch
+          git apply --unidiff-zero /tmp/email_replies.patch
+          git config user.name "Ono-Fix"
+          git config user.email "nexus.ss.llc@gmail.com"
+          git add app/admin-integrations.tsx app/notifications.tsx utils/api.ts server.py backend/server.py
+          git rm -q .github/workflows/apply-email-replies.yml .github/erc_aa .github/erc_ab .github/erc_ac .github/erc_ad .github/erc_ae .github/erc_af .github/erc_ag .github/erc_ah
+          git commit -m "Save client email replies into the site chat (Resend Inbound)"
+          git push origin HEAD:email-replies-chat
