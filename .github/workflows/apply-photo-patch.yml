@@ -1,0 +1,24 @@
+name: Apply admin photo patch
+on:
+  push:
+    branches: [admin-chat-photo]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply patch and push
+        run: |
+          echo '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' | base64 -d | gunzip > /tmp/photo.patch
+          git apply --check /tmp/photo.patch
+          git apply /tmp/photo.patch
+          git config user.name "Ono-Fix"
+          git config user.email "nexus.ss.llc@gmail.com"
+          git add app/admin-chat.tsx server.py backend/server.py
+          git rm -q .github/workflows/apply-photo-patch.yml
+          git commit -m "Allow admin to attach photos in direct chat messages"
+          git push origin HEAD:admin-chat-photo
