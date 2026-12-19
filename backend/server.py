@@ -418,7 +418,8 @@ class Message(BaseModel):
     from_user_id: str
     to_user_id: str
     booking_id: Optional[str] = None
-    text: str
+    text: str = ""
+    image_url: Optional[str] = None  # base64 data URI or URL
     read: bool = False
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -4956,7 +4957,8 @@ async def send_message(message_data: MessageCreate, current_user: User = Depends
     )
 
     await db.messages.insert_one(message.dict())
-    _preview = (getattr(message_data, "text", None) or "[attachment]")[:300]
+    _text_preview = (getattr(message_data, "text", None) or "").strip()
+    _preview = (_text_preview or ("[photo]" if getattr(message_data, "image_url", None) else "[attachment]"))[:300]
     if current_user.role not in [UserRole.ADMIN, UserRole.MODERATOR]:
         asyncio.create_task(_notify_admins_telegram(
             f"💬 <b>New chat message</b>\nFrom: {current_user.name} ({current_user.role})\n{_preview[:200]}"))
