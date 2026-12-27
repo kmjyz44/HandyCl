@@ -10,5 +10,11 @@ Disallow: /payment-success
 Disallow: /payment-cancelled
 Disallow: /verify-email
 Disallow: /verify-phone
+Disallow: /admin-chat
+Disallow: /notifications
+Disallow: /support-chat
+Disallow: /task-chat
+Disallow: /messages
+Disallow: /executor/
 
 Sitemap: https://ono-fix.com/sitemap.xml

@@ -66,7 +66,7 @@ interface Review {
 }
 
 export default function ExecutorProfile() {
-  const { id, preview } = useLocalSearchParams<{ id: string; preview?: string }>();
+  const { id, preview, book } = useLocalSearchParams<{ id: string; preview?: string; book?: string }>();
   const router = useRouter();
   const isPreview = preview === '1';
   const [profile, setProfile] = useState<ExecutorProfile | null>(null);
@@ -83,8 +83,10 @@ export default function ExecutorProfile() {
   }, [id]);
 
   const loadExecutorData = async () => {
+    let profileData: any = null;
+    let pricingData: any = null;
     try {
-      const profileData = await api.getExecutorProfile(id);
+      profileData = await api.getExecutorProfile(id);
       setProfile(profileData);
       // The profile payload already carries availability slots
       setAvailability(profileData?.availability || []);
@@ -98,10 +100,15 @@ export default function ExecutorProfile() {
       setReviews(reviewsData.reviews || []);
     } catch {}
     try {
-      const pricingData = await api.getExecutorPricing(id);
+      pricingData = await api.getExecutorPricing(id);
       setPricing(pricingData);
     } catch {}
     setLoading(false);
+    // Deep link from the public profile page (/executor/<id>?book=1):
+    // open the normal booking flow with this pro already selected.
+    if (book === '1' && !isPreview && profileData && !profileData?.user?.search_paused) {
+      bookExecutor(profileData, pricingData, profileData?.availability || []);
+    }
   };
 
   const renderStars = (rating: number, size: number = 16) => {
@@ -119,23 +126,27 @@ export default function ExecutorProfile() {
     return stars;
   };
 
-  const bookExecutor = () => {
-    const name = profile?.user?.name || 'Pro';
-    const rate = pricing?.final_rate || profile?.hourly_rate || '';
-    const picture = profile?.user?.picture || '';
-    const minHours = profile?.minimum_hours || 1;
+  const bookExecutor = (profileArg?: ExecutorProfile | null, pricingArg?: any, availabilityArg?: AvailabilitySlot[]) => {
+    const prof: any = profileArg ?? profile;
+    const pr: any = pricingArg !== undefined ? pricingArg : pricing;
+    const avail: AvailabilitySlot[] = availabilityArg ?? availability;
+    const name = prof?.user?.name || 'Pro';
+    const rate = pr?.final_rate || prof?.hourly_rate || '';
+    const picture = prof?.user?.picture || '';
+    const minHours = prof?.minimum_hours || 1;
+    const providerId = prof?.user_id || id;
     // Executor day_of_week is Monday-indexed (0=Mon..6=Sun); convert to JS getDay (0=Sun..6=Sat)
     const days = Array.from(new Set(
-      (availability || []).filter(s => s.is_active).map(s => (s.day_of_week + 1) % 7)
+      (avail || []).filter(s => s.is_active).map(s => (s.day_of_week + 1) % 7)
     )).join(',');
-    const freeDates = upcomingAvailability(availability as any, 14).map(d => d.key).join(',');
+    const freeDates = upcomingAvailability(avail as any, 14).map(d => d.key).join(',');
     const cats = Array.from(new Set(
-      (profile?.skills || [])
+      (prof?.skills || [])
         .filter((sk: any) => sk && typeof sk === 'object' && sk.category_id && (sk.status || 'active') === 'active')
         .map((sk: any) => sk.category_id)
     )).join(',');
     const pic = picture.startsWith('data:') ? '' : picture;
-    router.push(`/(tabs)?bookProvider=${encodeURIComponent(id)}&providerName=${encodeURIComponent(name)}&providerRate=${encodeURIComponent(String(rate))}&providerPicture=${encodeURIComponent(pic)}&providerDays=${encodeURIComponent(days)}&providerDates=${encodeURIComponent(freeDates)}&providerCats=${encodeURIComponent(cats)}&providerMinHours=${encodeURIComponent(String(minHours))}` as any);
+    router.push(`/(tabs)?bookProvider=${encodeURIComponent(providerId)}&providerName=${encodeURIComponent(name)}&providerRate=${encodeURIComponent(String(rate))}&providerPicture=${encodeURIComponent(pic)}&providerDays=${encodeURIComponent(days)}&providerDates=${encodeURIComponent(freeDates)}&providerCats=${encodeURIComponent(cats)}&providerMinHours=${encodeURIComponent(String(minHours))}` as any);
   };
 
   const contactExecutor = () => {
@@ -491,7 +502,7 @@ export default function ExecutorProfile() {
             <Text style={styles.contactButtonText}>Not active right now — can't be booked</Text>
           </View>
         ) : (
-          <TouchableOpacity style={styles.contactButton} onPress={bookExecutor} data-testid="book-executor-btn">
+          <TouchableOpacity style={styles.contactButton} onPress={() => bookExecutor()} data-testid="book-executor-btn">
             <Ionicons name="calendar-outline" size={20} color="#fff" />
             <Text style={styles.contactButtonText}>Book this pro</Text>
           </TouchableOpacity>

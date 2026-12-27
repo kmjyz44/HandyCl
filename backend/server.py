@@ -9439,11 +9439,13 @@ async def admin_sync_soro_rss(request: Request, current_user: User = Depends(req
 def _render_blog_shell(title: str, description: str, canonical: str, body_html: str,
                        og_image: Optional[str] = None, article: bool = False,
                        published: Optional[str] = None,
-                       ld_override: Optional[dict] = None) -> str:
+                       ld_override: Optional[dict] = None,
+                       noindex: bool = False) -> str:
     import html as _html
     t = _html.escape(title or "Ono-Fix Blog")
     d = _html.escape((description or "").replace("\n", " ").strip()[:300])
     og_img_tag = f'<meta property="og:image" content="{_html.escape(og_image)}"><meta name="twitter:image" content="{_html.escape(og_image)}">' if og_image else ""
+    robots_tag = '<meta name="robots" content="noindex,follow">' if noindex else ""
     if ld_override is not None:
         ld = ld_override
     else:
@@ -9469,6 +9471,7 @@ def _render_blog_shell(title: str, description: str, canonical: str, body_html: 
 <title>{t} | Ono-Fix</title>
 <meta name="description" content="{d}">
 <link rel="canonical" href="{_html.escape(canonical)}">
+{robots_tag}
 <meta property="og:type" content="{'article' if article else 'website'}">
 <meta property="og:title" content="{t}">
 <meta property="og:description" content="{d}">
@@ -9526,13 +9529,13 @@ def _render_blog_shell(title: str, description: str, canonical: str, body_html: 
 <body>
 <header class="site"><div class="wrap">
   <a class="brand" href="/">Ono<span>-Fix</span></a>
-  <nav class="nav"><a href="/services">Services</a><a href="/blog">Blog</a></nav>
+  <nav class="nav"><a href="/services">Services</a><a href="/taskers">Taskers</a><a href="/blog">Blog</a></nav>
   <a class="cta" href="/">Book a pro →</a>
 </div></header>
 <main>
 {body_html}
 </main>
-<footer class="site">© Ono-Fix — <a href="/">Home</a> · <a href="/services">Services</a> · <a href="/blog">Blog</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></footer>
+<footer class="site">© Ono-Fix — <a href="/">Home</a> · <a href="/services">Services</a> · <a href="/taskers">Taskers</a> · <a href="/blog">Blog</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></footer>
 </body>
 </html>"""
 
@@ -9876,6 +9879,672 @@ async def services_render_one(slug: str):
     )
     return HTMLResponse(content=html_out)
 
+
+
+# ─── SEO: server-rendered tasker profile pages (/taskers, /taskers/<slug>) ───
+# Public pages are generated on the server so Google can read them (the app
+# itself is client-rendered). Netlify proxies /taskers and /taskers/* here.
+# City is derived automatically from the pro's service cities, address,
+# coverage coordinates or bio — no extra work for pros.
+
+_SEO_CITIES = [
+    ("Chicago", "IL", 41.8781, -87.6298),
+    ("Niles", "IL", 42.0275, -87.8028),
+    ("Skokie", "IL", 42.0324, -87.7416),
+    ("Glenview", "IL", 42.0697, -87.7878),
+    ("Morton Grove", "IL", 42.0406, -87.7828),
+    ("Park Ridge", "IL", 42.0111, -87.8406),
+    ("Des Plaines", "IL", 42.0334, -87.8834),
+    ("Norridge", "IL", 41.9634, -87.8278),
+    ("Harwood Heights", "IL", 41.9673, -87.8075),
+    ("Evanston", "IL", 42.0451, -87.6877),
+    ("Wilmette", "IL", 42.0723, -87.7228),
+    ("Winnetka", "IL", 42.1081, -87.7359),
+    ("Northbrook", "IL", 42.1275, -87.8289),
+    ("Wheeling", "IL", 42.1392, -87.9289),
+    ("Buffalo Grove", "IL", 42.1664, -87.9631),
+    ("Arlington Heights", "IL", 42.0884, -87.9806),
+    ("Mount Prospect", "IL", 42.0664, -87.9373),
+    ("Prospect Heights", "IL", 42.0953, -87.9373),
+    ("Palatine", "IL", 42.1103, -88.0342),
+    ("Schaumburg", "IL", 42.0334, -88.0834),
+    ("Elk Grove Village", "IL", 42.0039, -87.9703),
+    ("Rosemont", "IL", 41.9953, -87.8734),
+    ("Lincolnwood", "IL", 42.0045, -87.7381),
+    ("Highland Park", "IL", 42.1817, -87.8003),
+    ("Deerfield", "IL", 42.1711, -87.8445),
+    ("Vernon Hills", "IL", 42.2195, -87.9795),
+    ("Libertyville", "IL", 42.2831, -87.9531),
+    ("Lake Forest", "IL", 42.2586, -87.8406),
+    ("Waukegan", "IL", 42.3636, -87.8448),
+    ("Oak Park", "IL", 41.8850, -87.7845),
+    ("Cicero", "IL", 41.8456, -87.7539),
+    ("Berwyn", "IL", 41.8506, -87.7937),
+    ("Riverside", "IL", 41.8353, -87.8231),
+    ("Brookfield", "IL", 41.8236, -87.8445),
+    ("La Grange", "IL", 41.8050, -87.8695),
+    ("Western Springs", "IL", 41.8095, -87.9006),
+    ("Downers Grove", "IL", 41.8089, -88.0112),
+    ("Westmont", "IL", 41.7959, -87.9759),
+    ("Clarendon Hills", "IL", 41.7975, -87.9567),
+    ("Darien", "IL", 41.7517, -87.9739),
+    ("Willowbrook", "IL", 41.7698, -87.9359),
+    ("Willow Springs", "IL", 41.7403, -87.8884),
+    ("Justice", "IL", 41.7436, -87.8381),
+    ("Bridgeview", "IL", 41.7500, -87.8042),
+    ("Burbank", "IL", 41.7339, -87.7795),
+    ("Oak Lawn", "IL", 41.7198, -87.7581),
+    ("Evergreen Park", "IL", 41.7206, -87.7017),
+    ("Alsip", "IL", 41.6689, -87.7387),
+    ("Crestwood", "IL", 41.6448, -87.7417),
+    ("Orland Park", "IL", 41.6303, -87.8539),
+    ("Tinley Park", "IL", 41.5731, -87.7845),
+    ("Frankfort", "IL", 41.4986, -87.8487),
+    ("Mokena", "IL", 41.5261, -87.8895),
+    ("Homer Glen", "IL", 41.6000, -87.9381),
+    ("Lockport", "IL", 41.5895, -88.0578),
+    ("Joliet", "IL", 41.5252, -88.0817),
+    ("Bolingbrook", "IL", 41.6986, -88.0684),
+    ("Naperville", "IL", 41.7508, -88.1535),
+    ("Woodridge", "IL", 41.7469, -88.0503),
+    ("Lisle", "IL", 41.8011, -88.0747),
+    ("Wheaton", "IL", 41.8661, -88.1070),
+    ("Glen Ellyn", "IL", 41.8775, -88.0670),
+    ("Lombard", "IL", 41.8800, -88.0078),
+    ("Villa Park", "IL", 41.8898, -87.9770),
+    ("Elmhurst", "IL", 41.8995, -87.9403),
+    ("Addison", "IL", 41.9317, -88.0026),
+    ("Bensenville", "IL", 41.9550, -87.9401),
+    ("Wood Dale", "IL", 41.9634, -87.9789),
+    ("Itasca", "IL", 41.9750, -88.0073),
+    ("Bloomingdale", "IL", 41.9575, -88.0809),
+    ("Carol Stream", "IL", 41.9125, -88.1348),
+    ("Glendale Heights", "IL", 41.9103, -88.0717),
+    ("Hanover Park", "IL", 41.9995, -88.1451),
+    ("Streamwood", "IL", 42.0256, -88.1784),
+    ("Hoffman Estates", "IL", 42.0630, -88.1231),
+    ("Bartlett", "IL", 41.9950, -88.1856),
+    ("Elgin", "IL", 42.0354, -88.2826),
+    ("Aurora", "IL", 41.7606, -88.3201),
+    ("Northlake", "IL", 41.9173, -87.8956),
+    ("Melrose Park", "IL", 41.9006, -87.8567),
+    ("Bellwood", "IL", 41.8814, -87.8731),
+    ("Maywood", "IL", 41.8792, -87.8431),
+    ("Broadview", "IL", 41.8639, -87.8534),
+    ("Hillside", "IL", 41.8775, -87.9028),
+    ("Westchester", "IL", 41.8506, -87.8820),
+    ("Hammond", "IN", 41.5834, -87.5000),
+    ("Munster", "IN", 41.5645, -87.5125),
+    ("Highland", "IN", 41.5536, -87.4520),
+    ("Gary", "IN", 41.5934, -87.3464),
+    ("Whiting", "IN", 41.6798, -87.4945),
+    ("Kenosha", "WI", 42.5847, -87.8212),
+]
+
+# Handy aliases seen in free-text addresses.
+_SEO_CITY_ALIASES = {
+    "desplanes": ("Des Plaines", "IL"),
+    "desplain": ("Des Plaines", "IL"),
+    "chicagoland": ("Chicago", "IL"),
+}
+
+_SEO_CITY_PATTERNS = None
+
+
+def _seo_city_patterns():
+    """(regex, name, state) sorted longest-name-first, built once."""
+    global _SEO_CITY_PATTERNS
+    if _SEO_CITY_PATTERNS is None:
+        pats = []
+        for name, state, _lat, _lng in sorted(_SEO_CITIES, key=lambda c: -len(c[0])):
+            words = [re.escape(w) for w in name.lower().split()]
+            pats.append((re.compile(r"(?<![a-z])" + r"[\s\-]*".join(words) + r"(?![a-z])"), name, state))
+        for alias, (name, state) in _SEO_CITY_ALIASES.items():
+            pats.append((re.compile(r"(?<![a-z])" + re.escape(alias) + r"(?![a-z])"), name, state))
+        _SEO_CITY_PATTERNS = pats
+    return _SEO_CITY_PATTERNS
+
+
+def _seo_find_city_in_text(text: Optional[str]):
+    """Return (city, state) for the first known city mentioned in text."""
+    if not text:
+        return None, None
+    low = str(text).lower()
+    for pat, name, state in _seo_city_patterns():
+        if pat.search(low):
+            return name, state
+    return None, None
+
+
+def _seo_city_from_state_zip(text: Optional[str]):
+    """Parse free-text addresses like '5211 n east river rd. Chicago il 60656'."""
+    if not text:
+        return None, None
+    m = re.search(r"([A-Za-z][A-Za-z.'\- ]{1,60}?)[,\s]+(IL|IN|WI|Illinois|Indiana|Wisconsin)\b", str(text), flags=re.I)
+    if not m:
+        return None, None
+    raw = m.group(1)
+    part = raw.split(".")[-1].split(",")[-1].strip()
+    words = [w for w in part.split() if w]
+    if not words:
+        return None, None
+    city = " ".join(words[-2:]).title() if len(words) >= 2 and words[-1].lower() in ("heights", "park", "grove", "plaines", "forest", "lake", "village", "hills", "brook") else words[-1].title()
+    if not re.fullmatch(r"[A-Za-z][A-Za-z .'\-]{1,30}", city):
+        return None, None
+    st = m.group(2).upper()
+    state = {"ILLINOIS": "IL", "INDIANA": "IN", "WISCONSIN": "WI"}.get(st, st[:2].upper())
+    return city, state
+
+
+def _seo_distance_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    import math as _math
+    r = 6371.0
+    p1, p2 = _math.radians(lat1), _math.radians(lat2)
+    dp, dl = _math.radians(lat2 - lat1), _math.radians(lng2 - lng1)
+    a = _math.sin(dp / 2) ** 2 + _math.cos(p1) * _math.cos(p2) * _math.sin(dl / 2) ** 2
+    return 2 * r * _math.asin(min(1.0, _math.sqrt(a)))
+
+
+def _seo_city_from_coords(lat, lng):
+    """Nearest known city to coverage coordinates (accepted within 25 km)."""
+    try:
+        lat, lng = float(lat), float(lng)
+    except Exception:
+        return None, None
+    best, best_d = None, 9999.0
+    for name, state, clat, clng in _SEO_CITIES:
+        d = _seo_distance_km(lat, lng, clat, clng)
+        if d < best_d:
+            best, best_d = (name, state), d
+    if best and best_d <= 25.0:
+        return best
+    return None, None
+
+
+def _seo_tasker_city(user: dict, profile: dict):
+    """City for a pro, derived automatically: service cities -> address ->
+    coverage coordinates -> bio. May be approximate."""
+    user = user or {}
+    profile = profile or {}
+    for key in ("service_cities", "service_zones"):
+        for item in (profile.get(key) or []):
+            if not isinstance(item, str) or not item.strip():
+                continue
+            c, s = _seo_find_city_in_text(item)
+            if not c:
+                c, s = _seo_city_from_state_zip(item)
+            if c:
+                return c, s
+    addr = user.get("address") or profile.get("address") or ""
+    for txt in (addr,):
+        c, s = _seo_find_city_in_text(txt)
+        if c:
+            return c, s
+        c, s = _seo_city_from_state_zip(txt)
+        if c:
+            return c, s
+    lat = profile.get("latitude") or user.get("latitude")
+    lng = profile.get("longitude") or user.get("longitude")
+    c, s = _seo_city_from_coords(lat, lng)
+    if c:
+        return c, s
+    return _seo_find_city_in_text(profile.get("bio") or "")
+
+
+_SEO_SKILL_CATEGORIES_LOWER = {str(k).lower(): v for k, v in SKILL_TO_CATEGORIES.items()}
+
+_SEO_CATEGORY_TITLES = {
+    "electrical": "Electrician",
+    "plumbing": "Plumber",
+    "home_improvements": "Handyman",
+    "assembly": "Furniture Assembly Pro",
+    "cleaning": "Cleaning Pro",
+    "moving": "Mover",
+    "moving_delivery": "Mover",
+    "outdoor": "Outdoor Pro",
+    "outdoor_work": "Outdoor Pro",
+    "personal": "Personal Assistant",
+    "personal_assistance": "Personal Assistant",
+    "it_tech": "IT & Tech Pro",
+    "smart_home": "Smart Home Installer",
+    "security_access": "Security Installer",
+    "cat_0015474c": "Security Camera Installer",
+    "networking": "Network Installer",
+    "events": "Event Helper",
+}
+
+_SEO_TITLE_PRIORITY = [
+    "electrical", "plumbing", "home_improvements", "assembly", "cleaning",
+    "moving", "moving_delivery", "outdoor", "outdoor_work", "it_tech",
+    "smart_home", "security_access", "cat_0015474c", "networking",
+    "personal", "personal_assistance", "events",
+]
+
+
+def _seo_tasker_services(profile: dict):
+    """[(service_name, category_id)] from profile skills (strings or dicts)."""
+    out, seen = [], set()
+    for raw in ((profile or {}).get("skills") or []):
+        if isinstance(raw, dict):
+            nm = " ".join(str(raw.get("name") or "").split())
+            cat = str(raw.get("category_id") or "")
+            if nm and not cat:
+                cat = _SEO_SKILL_CATEGORIES_LOWER.get(nm.lower(), "")
+        else:
+            nm = " ".join(str(raw or "").split())
+            cat = _SEO_SKILL_CATEGORIES_LOWER.get(nm.lower(), "")
+        key = nm.lower()
+        if nm and key not in seen:
+            seen.add(key)
+            out.append((nm[:80], cat))
+    return out
+
+
+def _seo_tasker_title(services, bio: str) -> str:
+    """Job title from the pro's real skills only (no unverified qualifications)."""
+    cats = [c for _, c in services if c]
+    for c in _SEO_TITLE_PRIORITY:
+        if c in cats:
+            return _SEO_CATEGORY_TITLES.get(c, "Local Pro")
+    text = (bio or "").lower()
+    if "clean" in text:
+        return "Cleaning Pro"
+    if "moving" in text or "mover" in text:
+        return "Mover"
+    if "assembl" in text or "ikea" in text:
+        return "Furniture Assembly Pro"
+    if any(k in text for k in ("handyman", "repair", "paint", "drywall", "remodel")):
+        return "Handyman"
+    return "Home Service Pro"
+
+
+def _seo_tasker_slug(name: str, user_id: str) -> str:
+    """Readable + stable slug: name-slug + last 5 chars of the user id."""
+    base = re.sub(r"[^a-z0-9]+", "-", (name or "").lower()).strip("-")[:48] or "pro"
+    tail = re.sub(r"[^a-z0-9]", "", str(user_id or "").split("_")[-1].lower())[-5:] or "pro"
+    return f"{base}-{tail}"
+
+
+def _seo_tasker_eligible(user: dict, profile: dict) -> bool:
+    """Only real, active pros with some unique content get a public page."""
+    if not user or user.get("role") != "provider":
+        return False
+    if user.get("is_blocked") or user.get("hidden_from_clients") or user.get("search_paused"):
+        return False
+    email = (user.get("email") or "").lower()
+    name = (user.get("name") or "").strip().lower()
+    if email.endswith("@test.com") or name.startswith("test"):
+        return False
+    p = profile or {}
+    bio = (p.get("bio") or "").strip()
+    if len(bio) >= 20:
+        return True
+    for s in (p.get("skills") or []):
+        if isinstance(s, dict) and str(s.get("name") or "").strip():
+            return True
+        if isinstance(s, str) and s.strip():
+            return True
+    return False
+
+
+def _seo_tasker_view(user: dict, profile: dict) -> dict:
+    uid = user.get("user_id") or ""
+    name = " ".join(str(user.get("name") or "Local Pro").split()) or "Local Pro"
+    p = profile or {}
+    services = _seo_tasker_services(p)
+    bio = " ".join(str(p.get("bio") or "").split())
+    city, state = _seo_tasker_city(user, p)
+    title = _seo_tasker_title(services, bio)
+    names = [n for n, _ in services]
+    if bio:
+        excerpt = bio[:155] + ("…" if len(bio) > 155 else "")
+    elif names:
+        excerpt = "Services: " + ", ".join(names[:4]) + ("…" if len(names) > 4 else "")
+    else:
+        excerpt = ""
+    pic = str(user.get("picture") or "")
+    if not pic.startswith("http"):
+        pic = ""
+    radius = p.get("service_radius_km")
+    try:
+        radius_miles = int(round(float(radius))) if radius else None
+    except Exception:
+        radius_miles = None
+    return {
+        "user_id": uid,
+        "name": name,
+        "slug": _seo_tasker_slug(name, uid),
+        "city": city,
+        "state": state,
+        "title": title,
+        "bio": bio,
+        "services": names[:20],
+        "categories": sorted(set(c for _, c in services if c)),
+        "excerpt": excerpt,
+        "picture": pic,
+        "verified": bool(user.get("identity_verified")),
+        "radius_miles": radius_miles,
+        "experience_years": p.get("experience_years"),
+        "member_since": str(user.get("created_at") or "")[:4],
+    }
+
+
+async def _seo_load_taskers(request: Optional[Request] = None) -> list:
+    """Eligible tasker views, sorted by city then name, with unique slugs."""
+    try:
+        users = await db.users.find(
+            {"role": "provider", "is_blocked": {"$ne": True},
+             "hidden_from_clients": {"$ne": True}, "search_paused": {"$ne": True}},
+            {"_id": 0, "user_id": 1, "name": 1, "email": 1, "address": 1, "latitude": 1,
+             "longitude": 1, "picture": 1, "identity_verified": 1, "created_at": 1,
+             "search_paused": 1, "role": 1, "is_blocked": 1, "hidden_from_clients": 1},
+        ).to_list(500)
+        ids = [u.get("user_id") for u in users if u.get("user_id")]
+        profs = await db.executor_profiles.find(
+            {"user_id": {"$in": ids}},
+            {"_id": 0, "user_id": 1, "bio": 1, "skills.name": 1, "skills.category_id": 1,
+             "experience_years": 1, "service_radius_km": 1, "service_cities": 1,
+             "service_zones": 1, "latitude": 1, "longitude": 1},
+        ).to_list(500)
+    except Exception:
+        return []
+    pmap = {p.get("user_id"): p for p in profs}
+    views, used = [], set()
+    for u in users:
+        p = pmap.get(u.get("user_id"))
+        if not _seo_tasker_eligible(u, p):
+            continue
+        v = _seo_tasker_view(u, p)
+        base, slug, n = v["slug"], v["slug"], 2
+        while slug in used:
+            slug = f"{base[:70]}-{n}"
+            n += 1
+        used.add(slug)
+        v["slug"] = slug
+        views.append(v)
+    views.sort(key=lambda x: ((x["city"] or "zzz").lower(), x["name"].lower()))
+    return views
+
+
+def _seo_tasker_card(v: dict) -> str:
+    import html as _html
+    where = f"{v['city']}, {v['state']}" if v["city"] else "Local pro"
+    return (
+        f'<a class="card" href="/taskers/{_html.escape(v["slug"])}"><div class="body">'
+        f'<h2>{_html.escape(v["name"])}</h2>'
+        f'<p style="margin:0 0 8px;font-size:13px;color:#2563eb;font-weight:600">'
+        f'{_html.escape(v["title"])} · {_html.escape(where)}</p>'
+        f'<p>{_html.escape(v["excerpt"])}</p></div></a>'
+    )
+
+
+@api_router.get("/taskers-render")
+async def taskers_render_index(request: Request):
+    """Server-rendered tasker directory for SEO. Proxied by Netlify at /taskers."""
+    from fastapi.responses import HTMLResponse
+    import html as _html
+    views = await _seo_load_taskers(request)
+    if views:
+        cards = "".join(_seo_tasker_card(v) for v in views)
+        body = (
+            '<a href="/" style="color:#64748b;text-decoration:none;font-size:14px">← Ono-Fix home</a>'
+            '<h1>Local Taskers &amp; Home Service Pros</h1>'
+            '<p class="lead">Browse trusted local pros on Ono-Fix. Open a profile to see services, '
+            'service area and real client reviews, then book online.</p>'
+            f'<div class="grid">{cards}</div>'
+            '<p style="margin-top:32px"><a href="/services">Browse all services →</a></p>'
+        )
+        ld = {
+            "@context": "https://schema.org",
+            "@type": "ItemList",
+            "name": "Local taskers on Ono-Fix",
+            "url": "https://ono-fix.com/taskers",
+            "itemListElement": [
+                {
+                    "@type": "ListItem",
+                    "position": i + 1,
+                    "url": f"https://ono-fix.com/taskers/{v['slug']}",
+                    "name": f"{v['name']} – {v['title']}",
+                }
+                for i, v in enumerate(views)
+            ],
+        }
+    else:
+        body = (
+            '<div class="empty"><h1>Local taskers will appear here soon</h1>'
+            '<p>Are you a local pro? <a href="/">Join Ono-Fix</a> to get your own profile page.</p></div>'
+        )
+        ld = {
+            "@context": "https://schema.org",
+            "@type": "CollectionPage",
+            "name": "Local taskers — Ono-Fix",
+            "url": "https://ono-fix.com/taskers",
+        }
+    html_out = _render_blog_shell(
+        title="Local Taskers & Home Service Pros",
+        description="Browse trusted local taskers and home service pros on Ono-Fix. See services, service areas and reviews, then book online.",
+        canonical="https://ono-fix.com/taskers",
+        body_html=body,
+        og_image="https://ono-fix.com/onofix-og-v2.png",
+        ld_override=ld,
+    )
+    return HTMLResponse(content=html_out)
+
+
+@api_router.get("/taskers-render/{slug}")
+async def taskers_render_one(slug: str, request: Request):
+    """Server-rendered tasker profile for SEO. Proxied by Netlify at /taskers/{slug}."""
+    from fastapi.responses import HTMLResponse
+    import html as _html
+    want = (slug or "").strip().lower()
+    views = await _seo_load_taskers(request)
+    v = next((x for x in views if x["slug"] == want), None)
+    if not v:
+        body = (
+            '<div class="empty"><h1>Profile not found</h1>'
+            '<p>This profile may have been moved or is no longer available.</p>'
+            '<p><a href="/taskers">← All taskers</a></p></div>'
+        )
+        return HTMLResponse(
+            content=_render_blog_shell("Profile not found", "", "https://ono-fix.com/taskers", body, noindex=True),
+            status_code=404,
+        )
+
+    uid = v["user_id"]
+    reviews = await db.reviews.find(
+        {"provider_id": uid}, {"_id": 0, "rating": 1, "comment": 1, "created_at": 1}
+    ).to_list(100)
+    total_reviews = len(reviews)
+    avg_rating = round(sum(float(r.get("rating") or 0) for r in reviews) / total_reviews, 2) if total_reviews else 0.0
+
+    canonical = f"https://ono-fix.com/taskers/{v['slug']}"
+    where = f" in {v['city']}, {v['state']}" if v["city"] else ""
+    h1 = f"{v['name']} – {v['title']}{where}"
+    top_services = v["services"][:3]
+    if top_services:
+        svc_text = ", ".join(top_services) + (" and more" if len(v["services"]) > 3 else "")
+        meta_desc = (
+            f"Book {v['name']}, {v['title']}{where}. Services: {svc_text}. "
+            f"View profile, service area and reviews on Ono-Fix."
+        )
+    else:
+        meta_desc = f"Book {v['name']}, {v['title']}{where}. View profile, service area and reviews on Ono-Fix."
+
+    facts = []
+    if v["verified"]:
+        facts.append("ID verified")
+    if total_reviews:
+        facts.append(f"{avg_rating:.1f} ★ ({total_reviews} review{'s' if total_reviews != 1 else ''})")
+    if v["experience_years"]:
+        facts.append(f"{v['experience_years']} years of experience")
+    if v["radius_miles"]:
+        facts.append(f"Works within {v['radius_miles']} mi")
+    if v["member_since"]:
+        facts.append(f"On Ono-Fix since {v['member_since']}")
+    meta_line = f'<div class="meta">{" · ".join(_html.escape(str(f)) for f in facts)}</div>' if facts else ""
+
+    pic = v["picture"]
+    img_tag = (
+        f'<img src="{_html.escape(pic)}" alt="{_html.escape(h1)}" width="96" height="96" '
+        f'style="width:96px;height:96px;border-radius:50%;object-fit:cover;float:left;margin:0 18px 12px 0">'
+        if pic else ""
+    )
+    bio = v["bio"]
+    if len(bio) > 900:
+        bio = bio[:900].rstrip() + "…"
+    bio_html = f'<h2>About {_html.escape(v["name"])}</h2><p>{_html.escape(bio)}</p>' if bio else ""
+
+    services_html = ""
+    if v["services"]:
+        lis = "".join(f"<li>{_html.escape(s)}</li>" for s in v["services"])
+        services_html = f'<h2>Services offered</h2><ul class="links">{lis}</ul>'
+
+    area_bits = []
+    if v["city"]:
+        area_bits.append(f'Based in <strong>{_html.escape(v["city"])}, {_html.escape(v["state"] or "")}</strong>.')
+    if v["radius_miles"]:
+        area_bits.append(f"Works within about {v['radius_miles']} miles of the service area.")
+    area_html = (
+        f'<h2>Service area</h2><p>{" ".join(area_bits)}</p>'
+        if area_bits else '<h2>Service area</h2><p>Serves local clients in the area.</p>'
+    )
+
+    reviews_html = ""
+    if reviews:
+        items = []
+        for r in sorted(reviews, key=lambda x: str(x.get("created_at") or ""), reverse=True)[:5]:
+            rating = max(0, min(5, int(round(float(r.get("rating") or 0)))))
+            stars = "★" * rating + "☆" * (5 - rating)
+            comment = " ".join(str(r.get("comment") or "").split())[:300]
+            if not comment:
+                continue
+            items.append(
+                f'<li style="margin:10px 0"><strong style="color:#f59e0b">{stars}</strong> '
+                f'{_html.escape(comment)}</li>'
+            )
+        if items:
+            reviews_html = (
+                f'<h2>Client reviews</h2><ul class="links" style="list-style:none;padding-left:0">{"".join(items)}</ul>'
+            )
+
+    # Internal links: related category landing pages for the pro's services.
+    related_cats = []
+    if v["categories"]:
+        try:
+            cats = await db.categories.find(
+                {"is_active": True, "category_id": {"$in": v["categories"]}},
+                {"_id": 0, "category_id": 1, "name": 1, "parent_id": 1},
+            ).to_list(50)
+            for c in cats:
+                slug_c = _category_slug(c)
+                if slug_c and c.get("name"):
+                    related_cats.append((slug_c, c["name"]))
+        except Exception:
+            related_cats = []
+    related_cats_html = ""
+    if related_cats:
+        lis = "".join(
+            f'<li><a href="/services/{_html.escape(s)}">{_html.escape(n)}</a></li>'
+            for s, n in related_cats[:8]
+        )
+        related_cats_html = f'<h2>Related services on Ono-Fix</h2><ul class="links">{lis}</ul>'
+
+    others = [x for x in views if x["user_id"] != uid and v["city"] and x["city"] == v["city"]]
+    if not others:
+        others = [x for x in views if x["user_id"] != uid]
+    others = others[:6]
+    others_html = ""
+    if others:
+        lis = "".join(
+            f'<li><a href="/taskers/{_html.escape(x["slug"])}">'
+            f'{_html.escape(x["name"])} – {_html.escape(x["title"])}'
+            f'{" in " + _html.escape(x["city"] + ", " + (x["state"] or "")) if x["city"] else ""}</a></li>'
+            for x in others
+        )
+        others_html = f'<h2>Other pros on Ono-Fix</h2><ul class="links">{lis}</ul>'
+
+    crumbs = (
+        '<nav style="font-size:14px;margin-bottom:14px">'
+        '<a href="/" style="color:#64748b;text-decoration:none">Home</a> '
+        '<span style="color:#94a3b8">/</span> '
+        '<a href="/taskers" style="color:#64748b;text-decoration:none">Taskers</a> '
+        '<span style="color:#94a3b8">/</span> '
+        f'<span style="color:#64748b">{_html.escape(v["name"])}</span></nav>'
+    )
+    book_href = f"/executor/{_html.escape(uid)}?book=1"
+    cta_block = (
+        '<div class="cta-block">'
+        f'<h3>Book {_html.escape(v["name"])}</h3>'
+        f'<p>Start a booking with {_html.escape(v["name"])} already selected. Describe the job or snap a '
+        'photo, pick a time, and see upfront pricing before any work starts.</p>'
+        f'<a class="cta-btn" href="{book_href}">Book {_html.escape(v["name"])} →</a>'
+        '</div>'
+        '<p style="margin-top:16px"><a href="/taskers">See all local taskers →</a></p>'
+    )
+
+    body = (
+        f'{crumbs}'
+        f'<h1>{_html.escape(h1)}</h1>'
+        f'{img_tag}'
+        f'{meta_line}'
+        f'{bio_html}'
+        f'{services_html}'
+        f'{area_html}'
+        f'{reviews_html}'
+        f'{related_cats_html}'
+        f'{cta_block}'
+        f'{others_html}'
+    )
+
+    person = {
+        "@type": "Person",
+        "name": v["name"],
+        "jobTitle": v["title"],
+        "url": canonical,
+        "description": meta_desc[:300],
+        "worksFor": {"@type": "Organization", "name": "Ono-Fix", "url": "https://ono-fix.com"},
+    }
+    if pic:
+        person["image"] = pic
+    if v["city"]:
+        person["address"] = {
+            "@type": "PostalAddress",
+            "addressLocality": v["city"],
+            "addressRegion": v["state"] or "",
+            "addressCountry": "US",
+        }
+    if v["services"]:
+        person["knowsAbout"] = v["services"][:10]
+    if total_reviews:
+        person["aggregateRating"] = {
+            "@type": "AggregateRating",
+            "ratingValue": avg_rating,
+            "reviewCount": total_reviews,
+        }
+    ld = {
+        "@context": "https://schema.org",
+        "@type": "ProfilePage",
+        "url": canonical,
+        "name": h1,
+        "mainEntity": person,
+        "breadcrumb": {
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+                {"@type": "ListItem", "position": 1, "name": "Home", "item": "https://ono-fix.com/"},
+                {"@type": "ListItem", "position": 2, "name": "Taskers", "item": "https://ono-fix.com/taskers"},
+                {"@type": "ListItem", "position": 3, "name": v["name"], "item": canonical},
+            ],
+        },
+    }
+    html_out = _render_blog_shell(
+        title=h1,
+        description=meta_desc,
+        canonical=canonical,
+        body_html=body,
+        og_image=pic or "https://ono-fix.com/onofix-og-v2.png",
+        ld_override=ld,
+    )
+    return HTMLResponse(content=html_out)
 
 
 @api_router.post("/webhook/stripe")
@@ -17890,6 +18559,16 @@ async def seo_sitemap():
     except Exception:
         pass
 
+    # Tasker profile pages (server-rendered for SEO)
+    try:
+        _seo_taskers = await _seo_load_taskers(None)
+        if _seo_taskers:
+            urls.append((f"{base}/taskers", "0.7", "daily", None))
+            for _t in _seo_taskers:
+                urls.append((f"{base}/taskers/{_t['slug']}", "0.6", "weekly", None))
+    except Exception:
+        pass
+
     items = "".join(
         f"<url><loc>{loc}</loc>{f'<lastmod>{lm}</lastmod>' if lm else ''}"
         f"<changefreq>{cf}</changefreq><priority>{pr}</priority></url>"
@@ -17908,8 +18587,11 @@ async def seo_robots():
     from fastapi.responses import Response
     body = (
         "User-agent: *\nAllow: /\n"
-        "Disallow: /admin\nDisallow: /my-profile\nDisallow: /payout-setup\n"
-        "Disallow: /payment-success\nDisallow: /payment-cancelled\nDisallow: /*?category=\n\n"
+        "Disallow: /admin\nDisallow: /admin-chat\nDisallow: /my-profile\nDisallow: /payout-setup\n"
+        "Disallow: /payment-success\nDisallow: /payment-cancelled\nDisallow: /verify-email\n"
+        "Disallow: /verify-phone\nDisallow: /notifications\nDisallow: /support-chat\n"
+        "Disallow: /task-chat\nDisallow: /messages\nDisallow: /executor/\n"
+        "Disallow: /*?category=\n\n"
         "Sitemap: https://ono-fix.com/sitemap.xml\n"
     )
     return Response(content=body, media_type="text/plain")
