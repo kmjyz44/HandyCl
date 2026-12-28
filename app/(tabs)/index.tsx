@@ -1328,6 +1328,25 @@ export default function HomeScreen() {
     if (skill && cat.skills.includes(skill)) selectSkill(skill);
   }, [bookParams?.category, bookParams?.skill, mergedCategories]);
 
+  // Deep link from a public tasker profile service button: opens the booking
+  // form with this pro AND the chosen service already selected.
+  const providerServiceDoneRef = useRef('');
+  useEffect(() => {
+    const pid = bookParams?.bookProvider as string | undefined;
+    const serviceName = bookParams?.providerSkill as string | undefined;
+    const catId = (bookParams?.providerCat as string | undefined) || '';
+    if (!pid || !serviceName) return;
+    const key = `${pid}|${catId}|${serviceName}`;
+    if (providerServiceDoneRef.current === key) return;
+    const cat = mergedCategories.find(c => c.id === catId) ||
+      mergedCategories.find(c => (c.skills || []).some((s: string) => s.toLowerCase() === serviceName.toLowerCase()));
+    if (!cat) return;
+    providerServiceDoneRef.current = key;
+    setBooking(b => ({ ...b, categoryId: cat.id, categoryName: cat.name, skillName: serviceName }));
+    setStep('details');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookParams?.bookProvider, bookParams?.providerSkill, bookParams?.providerCat, mergedCategories]);
+
 
   // ── RENDER STEPS ──────────────────────────────────────────────────────────
 

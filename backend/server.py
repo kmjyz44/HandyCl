@@ -9440,7 +9440,8 @@ def _render_blog_shell(title: str, description: str, canonical: str, body_html: 
                        og_image: Optional[str] = None, article: bool = False,
                        published: Optional[str] = None,
                        ld_override: Optional[dict] = None,
-                       noindex: bool = False) -> str:
+                       noindex: bool = False,
+                       extra_css: str = "") -> str:
     import html as _html
     t = _html.escape(title or "Ono-Fix Blog")
     d = _html.escape((description or "").replace("\n", " ").strip()[:300])
@@ -9522,6 +9523,7 @@ def _render_blog_shell(title: str, description: str, canonical: str, body_html: 
   ul.links{{padding-left:20px;margin:16px 0}} ul.links li{{margin:8px 0}} ul.links a{{color:var(--brand)}}
   footer.site{{border-top:1px solid var(--line);background:#fff;color:var(--muted);font-size:13px;text-align:center;padding:24px}}
   .empty{{text-align:center;color:var(--muted);padding:60px 20px}}
+{extra_css}
 </style>
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-HVVD9QVZ98"></script>
 <script>window.dataLayer=window.dataLayer||[];function gtag(){{dataLayer.push(arguments);}}gtag('js',new Date());gtag('config','G-HVVD9QVZ98');</script>
@@ -10187,29 +10189,199 @@ def _seo_tasker_eligible(user: dict, profile: dict) -> bool:
     return False
 
 
+_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+# Short, neutral descriptions of common service types (no claims about the pro).
+_SEO_SERVICE_DESCRIPTIONS = [
+    (("tv mount", "tv install", "tv wall"), "Wall-mounted TV installation, mounting brackets and cable management."),
+    (("ikea",), "Assembly of IKEA furniture from flat-pack boxes to finished pieces."),
+    (("office furniture",), "Assembly of desks, chairs and office furniture."),
+    (("wardrobe", "closet"), "Wardrobe and closet assembly and installation."),
+    (("shelf", "shelv"), "Shelf and wall fixture mounting."),
+    (("furniture", "assembly"), "Assembly of beds, desks, wardrobes, cabinets and other furniture."),
+    (("network", "router"), "Home network setup, router and Wi-Fi configuration."),
+    (("ethernet", "lan ", "cabling", "cable"), "Ethernet and LAN cable installation."),
+    (("wi-fi", "wifi", "access point"), "Wi-Fi installation and access point setup."),
+    (("smart lock",), "Smart lock installation and setup."),
+    (("video doorbell", "doorbell"), "Video doorbell installation and setup."),
+    (("access control",), "Access control system installation."),
+    (("intercom",), "Intercom system installation."),
+    (("cctv", "security camera", "camera"), "CCTV and security camera installation."),
+    (("security system", "alarm"), "Security system setup and troubleshooting."),
+    (("smart home", "smart device"), "Smart home device installation and setup."),
+    (("appliance",), "Appliance installation and hookup."),
+    (("plumb", "faucet", "toilet"), "Faucet, toilet and small plumbing jobs."),
+    (("electric", "outlet", "switch", "light"), "Electrical repairs, outlets, switches and light fixtures."),
+    (("paint",), "Interior painting and touch-ups."),
+    (("clean",), "Home and office cleaning."),
+    (("moving", "mover", "delivery"), "Moving help and delivery of heavy items."),
+    (("handyman", "repair", "maintenance", "odd job"), "Everyday home repairs and small fixes."),
+]
+
+_SEO_TECH_CATS = {"electrical", "networking", "smart_home", "security_access", "cat_0015474c", "it_tech"}
+
+_SEO_PROFILE_CSS = """
+  nav.tp-crumbs{font-size:14px;margin-bottom:14px}
+  nav.tp-crumbs a{color:#64748b;text-decoration:none}
+  nav.tp-crumbs span.sep{color:#94a3b8}
+  .tp-hero{background:#fff;border:1px solid var(--line);border-radius:20px;padding:26px 24px;display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap;margin-bottom:8px}
+  .tp-avatar{width:92px;height:92px;border-radius:50%;object-fit:cover;flex:0 0 auto;background:#e2e8f0}
+  .tp-avatar-ph{width:92px;height:92px;border-radius:50%;background:linear-gradient(135deg,#2563eb,#1d4ed8);color:#fff;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:800;flex:0 0 auto}
+  .tp-hero-body{flex:1 1 260px;min-width:0}
+  .tp-hero h1{font-size:29px;margin:0 0 8px}
+  .tp-chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 16px;padding:0;list-style:none}
+  .tp-chips li{background:#eff6ff;color:#1d4ed8;border-radius:999px;padding:4px 12px;font-size:13px;font-weight:600}
+  .tp-hero .cta-btn{background:var(--brand);color:#fff}
+  .tp-section h2{font-size:23px;margin-top:38px}
+  .svc-grid{display:grid;grid-template-columns:1fr;gap:14px;margin:18px 0 8px}
+  @media(min-width:640px){.svc-grid{grid-template-columns:1fr 1fr}}
+  .svc-card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px 18px;display:flex;flex-direction:column}
+  .svc-card h3{font-size:17px;margin:0 0 6px}
+  .svc-card p{font-size:14px;color:var(--muted);margin:0 0 12px;flex:1}
+  .svc-btn{display:inline-block;font-size:13px;font-weight:700;color:var(--brand);text-decoration:none;border:1px solid #bfdbfe;background:#eff6ff;border-radius:999px;padding:6px 14px;align-self:flex-start}
+  .svc-btn:hover{background:#dbeafe}
+  .shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin:16px 0}
+  .shot{margin:0;background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .shot img{width:100%;height:130px;object-fit:cover;display:block}
+  .shot figcaption{font-size:12px;color:var(--muted);padding:8px 10px}
+  .faq{background:#fff;border:1px solid var(--line);border-radius:14px;padding:6px 20px;margin:16px 0}
+  .faq h3{font-size:16px;margin:16px 0 4px}
+  .faq p{font-size:14px;color:#334155;margin:0 0 14px}
+  .rev-list{list-style:none;padding:0;margin:12px 0}
+  .rev{border-top:1px solid var(--line);padding:12px 0;font-size:14px}
+  .rev:first-child{border-top:none}
+  .rev-meta{color:var(--muted);font-size:13px;margin-left:8px}
+"""
+
+
+def _seo_clean_name(name) -> str:
+    return " ".join(str(name or "").split()).rstrip(" .") or "Local Pro"
+
+
+def _seo_join(items) -> str:
+    items = [str(x) for x in (items or []) if str(x).strip()]
+    if not items:
+        return ""
+    if len(items) == 1:
+        return items[0]
+    return ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def _seo_service_description(skill_name: str, experience: str, pro_name: str) -> str:
+    exp = " ".join(str(experience or "").split())
+    if exp:
+        return exp[:240]
+    low = str(skill_name or "").lower()
+    for keys, text in _SEO_SERVICE_DESCRIPTIONS:
+        if any(k in low for k in keys):
+            return text
+    return f"Ask {pro_name} for {skill_name} when you book — describe the job and pick a time."
+
+
+def _seo_areas(profile: dict, city: str, state: str) -> list:
+    """Confirmed service areas: base city plus listed service cities/zones."""
+    out = []
+    if city:
+        out.append(f"{city}, {state}" if state else city)
+    for key in ("service_cities", "service_zones"):
+        for item in ((profile or {}).get(key) or []):
+            if not isinstance(item, str) or not item.strip():
+                continue
+            c, s = _seo_find_city_in_text(item)
+            if not c:
+                c, s = _seo_city_from_state_zip(item)
+            if c:
+                label = f"{c}, {s}" if s else c
+                if label not in out:
+                    out.append(label)
+    return out
+
+
+def _seo_date_label(value) -> str:
+    txt = str(value or "")[:10]
+    try:
+        y, m, d = int(txt[0:4]), int(txt[5:7]), int(txt[8:10])
+        return f"{_MONTHS[m - 1]} {d}, {y}"
+    except Exception:
+        return ""
+
+
 def _seo_tasker_view(user: dict, profile: dict) -> dict:
     uid = user.get("user_id") or ""
-    name = " ".join(str(user.get("name") or "Local Pro").split()) or "Local Pro"
+    name = _seo_clean_name(user.get("name"))
     p = profile or {}
-    services = _seo_tasker_services(p)
-    bio = " ".join(str(p.get("bio") or "").split())
+    raw_skills = p.get("skills") or []
     city, state = _seo_tasker_city(user, p)
-    title = _seo_tasker_title(services, bio)
-    names = [n for n, _ in services]
+    where = f"{city}, {state}" if city and state else (city or "")
+    service_items, seen = [], set()
+    for si, raw in enumerate(raw_skills):
+        if isinstance(raw, dict):
+            nm = " ".join(str(raw.get("name") or "").split())
+            cat = str(raw.get("category_id") or "")
+            if nm and not cat:
+                cat = _SEO_SKILL_CATEGORIES_LOWER.get(nm.lower(), "")
+            status = str(raw.get("status") or "active").lower()
+            exp = str(raw.get("experience") or "")
+            n_ph = raw.get("photo_count")
+            if n_ph is None:
+                n_ph = len(raw.get("photos") or [])
+            try:
+                n_ph = int(n_ph or 0)
+            except Exception:
+                n_ph = 0
+        else:
+            nm = " ".join(str(raw or "").split())
+            cat = _SEO_SKILL_CATEGORIES_LOWER.get(nm.lower(), "")
+            status, exp, n_ph = "active", "", 0
+        key = nm.lower()
+        # si is the raw index in profile.skills: public photo URLs depend on it.
+        if not nm or status not in ("", "active") or key in seen:
+            continue
+        seen.add(key)
+        nm = nm[:80]
+        service_items.append({
+            "name": nm,
+            "cat": cat,
+            "desc": _seo_service_description(nm, exp, name),
+            "photos": [(si, pi) for pi in range(min(n_ph, 2))],
+        })
+    services = [x["name"] for x in service_items]
+    bio = " ".join(str(p.get("bio") or "").split())
+    title = _seo_tasker_title([(x["name"], x["cat"]) for x in service_items], bio)
     if bio:
         excerpt = bio[:155] + ("…" if len(bio) > 155 else "")
-    elif names:
-        excerpt = "Services: " + ", ".join(names[:4]) + ("…" if len(names) > 4 else "")
+    elif services:
+        excerpt = "Services: " + ", ".join(services[:4]) + ("…" if len(services) > 4 else "")
     else:
         excerpt = ""
     pic = str(user.get("picture") or "")
-    if not pic.startswith("http"):
-        pic = ""
+    avatar = pic if pic.startswith("http") else (f"/api/users/{uid}/avatar" if uid and pic else "")
     radius = p.get("service_radius_km")
     try:
         radius_miles = int(round(float(radius))) if radius else None
     except Exception:
         radius_miles = None
+    photos = []
+    for item in service_items:
+        for (si, pi) in item["photos"]:
+            photos.append({
+                "src": f"/api/executors/{uid}/photo/s/{si}/{pi}",
+                "alt": f"{item['name']} work by {name}" + (f" in {where}" if where else ""),
+                "caption": f"{item['name']} · {where}" if where else item["name"],
+            })
+    port_count = p.get("portfolio_count")
+    if port_count is None:
+        port_count = len(p.get("portfolio_photos") or [])
+    try:
+        port_count = int(port_count or 0)
+    except Exception:
+        port_count = 0
+    for i in range(min(port_count, 4)):
+        photos.append({
+            "src": f"/api/executors/{uid}/photo/p/{i}",
+            "alt": f"Completed work by {name}" + (f" in {where}" if where else ""),
+            "caption": f"Completed work · {where}" if where else "Completed work",
+        })
     return {
         "user_id": uid,
         "name": name,
@@ -10218,10 +10390,13 @@ def _seo_tasker_view(user: dict, profile: dict) -> dict:
         "state": state,
         "title": title,
         "bio": bio,
-        "services": names[:20],
-        "categories": sorted(set(c for _, c in services if c)),
+        "services": services,
+        "service_items": service_items,
+        "categories": sorted(set(x["cat"] for x in service_items if x["cat"])),
+        "areas": _seo_areas(p, city, state),
+        "photos": photos[:12],
         "excerpt": excerpt,
-        "picture": pic,
+        "picture": avatar,
         "verified": bool(user.get("identity_verified")),
         "radius_miles": radius_miles,
         "experience_years": p.get("experience_years"),
@@ -10240,12 +10415,32 @@ async def _seo_load_taskers(request: Optional[Request] = None) -> list:
              "search_paused": 1, "role": 1, "is_blocked": 1, "hidden_from_clients": 1},
         ).to_list(500)
         ids = [u.get("user_id") for u in users if u.get("user_id")]
-        profs = await db.executor_profiles.find(
-            {"user_id": {"$in": ids}},
-            {"_id": 0, "user_id": 1, "bio": 1, "skills.name": 1, "skills.category_id": 1,
-             "experience_years": 1, "service_radius_km": 1, "service_cities": 1,
-             "service_zones": 1, "latitude": 1, "longitude": 1},
-        ).to_list(500)
+        # Heavy base64 photo data stays in the database: only counts are loaded,
+        # and the raw skills order is kept (public photo URLs use skill indexes).
+        profs = await db.executor_profiles.aggregate([
+            {"$match": {"user_id": {"$in": ids}}},
+            {"$project": {
+                "_id": 0, "user_id": 1, "bio": 1, "experience_years": 1,
+                "service_radius_km": 1, "service_cities": 1, "service_zones": 1,
+                "latitude": 1, "longitude": 1,
+                "portfolio_count": {"$size": {"$ifNull": ["$portfolio_photos", []]}},
+                "skills": {"$map": {
+                    "input": {"$ifNull": ["$skills", []]},
+                    "as": "s",
+                    "in": {"$cond": [
+                        {"$eq": [{"$type": "$$s"}, "string"]},
+                        "$$s",
+                        {
+                            "name": "$$s.name",
+                            "category_id": "$$s.category_id",
+                            "status": "$$s.status",
+                            "experience": "$$s.experience",
+                            "photo_count": {"$size": {"$ifNull": ["$$s.photos", []]}},
+                        },
+                    ]},
+                }},
+            }},
+        ]).to_list(500)
     except Exception:
         return []
     pmap = {p.get("user_id"): p for p in profs}
@@ -10336,6 +10531,8 @@ async def taskers_render_one(slug: str, request: Request):
     """Server-rendered tasker profile for SEO. Proxied by Netlify at /taskers/{slug}."""
     from fastapi.responses import HTMLResponse
     import html as _html
+    from urllib.parse import quote as _quote
+    esc = _html.escape
     want = (slug or "").strip().lower()
     views = await _seo_load_taskers(request)
     v = next((x for x in views if x["slug"] == want), None)
@@ -10351,81 +10548,274 @@ async def taskers_render_one(slug: str, request: Request):
         )
 
     uid = v["user_id"]
+    name = v["name"]
+    city, state = v["city"], v["state"]
+    where = f"{city}, {state}" if city and state else (city or "")
+    canonical = f"https://ono-fix.com/taskers/{v['slug']}"
+    book_base = f"/executor/{uid}?book=1"
+    svc_names = v["services"]
+
     reviews = await db.reviews.find(
-        {"provider_id": uid}, {"_id": 0, "rating": 1, "comment": 1, "created_at": 1}
-    ).to_list(100)
+        {"provider_id": uid}, {"_id": 0, "rating": 1, "comment": 1, "created_at": 1, "booking_id": 1}
+    ).to_list(200)
     total_reviews = len(reviews)
     avg_rating = round(sum(float(r.get("rating") or 0) for r in reviews) / total_reviews, 2) if total_reviews else 0.0
 
-    canonical = f"https://ono-fix.com/taskers/{v['slug']}"
-    where = f" in {v['city']}, {v['state']}" if v["city"] else ""
-    h1 = f"{v['name']} – {v['title']}{where}"
-    top_services = v["services"][:3]
-    if top_services:
-        svc_text = ", ".join(top_services) + (" and more" if len(v["services"]) > 3 else "")
-        meta_desc = (
-            f"Book {v['name']}, {v['title']}{where}. Services: {svc_text}. "
-            f"View profile, service area and reviews on Ono-Fix."
-        )
+    # Real service category of each review, taken from its booking.
+    review_cats = {}
+    b_ids = [r.get("booking_id") for r in reviews if r.get("booking_id")]
+    if b_ids:
+        try:
+            for b in await db.bookings.find(
+                {"booking_id": {"$in": b_ids}}, {"_id": 0, "booking_id": 1, "category": 1}
+            ).to_list(300):
+                if b.get("booking_id") and b.get("category"):
+                    review_cats[b["booking_id"]] = str(b["category"])
+        except Exception:
+            review_cats = {}
+    cat_names = {}
+    cat_ids = sorted(set(v["categories"]) | set(review_cats.values()))
+    if cat_ids:
+        try:
+            for c in await db.categories.find(
+                {"category_id": {"$in": cat_ids}}, {"_id": 0, "category_id": 1, "name": 1}
+            ).to_list(100):
+                if c.get("name"):
+                    cat_names[str(c["category_id"])] = str(c["name"])
+        except Exception:
+            cat_names = {}
+
+    # ── SEO title, H1, meta description (built from the real profile data) ──
+    cats_set = set(v["categories"])
+    if v["title"] == "Handyman" and cats_set & _SEO_TECH_CATS:
+        lead = "Local Handyman & Home Tech"
+    elif v["title"] == "Handyman" and "assembly" in cats_set:
+        lead = "Local Handyman & Furniture Assembly"
     else:
-        meta_desc = f"Book {v['name']}, {v['title']}{where}. View profile, service area and reviews on Ono-Fix."
+        lead = f"Local {v['title']}"
+    seo_title = f"{name} – {lead}" + (f" in {where}" if where else "")
+    h1 = seo_title
 
-    facts = []
+    if city == "Chicago" and state == "IL":
+        area_phrase = "Chicago and nearby suburbs"
+    elif state == "IL" and city:
+        area_phrase = f"{city} and the Chicago suburbs"
+    elif where:
+        area_phrase = f"{where} and nearby areas"
+    else:
+        area_phrase = "your area"
+
+    meta_desc = ""
+    for k in (4, 3, 2, 1):
+        if len(svc_names) >= k:
+            cand = (
+                f"Book {name} for {_seo_join(svc_names[:k])} in {area_phrase}. "
+                "See services, work photos, reviews and book online."
+            )
+            if len(cand) <= 180 or k == 1:
+                meta_desc = cand
+                break
+    if not meta_desc:
+        if where:
+            meta_desc = (
+                f"Book {name}, local {v['title'].lower()} in {where}. "
+                "See service area, client reviews and book online on Ono-Fix."
+            )
+        else:
+            meta_desc = (
+                f"Book {name}, local {v['title'].lower()} on Ono-Fix. "
+                "See services, client reviews and book online."
+            )
+
+    # ── About: real bio (if any) + facts generated from the profile ──
+    about_bits = [f"{name} is a local {v['title'].lower()} based in {where}." if where
+                  else f"{name} is a local {v['title'].lower()} on Ono-Fix."]
     if v["verified"]:
-        facts.append("ID verified")
-    if total_reviews:
-        facts.append(f"{avg_rating:.1f} ★ ({total_reviews} review{'s' if total_reviews != 1 else ''})")
-    if v["experience_years"]:
-        facts.append(f"{v['experience_years']} years of experience")
+        about_bits.append("Identity verified on Ono-Fix.")
+    if svc_names:
+        more = f" and {len(svc_names) - 5} more" if len(svc_names) > 5 else ""
+        about_bits.append(f"Services include {_seo_join(svc_names[:5])}{more}.")
     if v["radius_miles"]:
-        facts.append(f"Works within {v['radius_miles']} mi")
-    if v["member_since"]:
-        facts.append(f"On Ono-Fix since {v['member_since']}")
-    meta_line = f'<div class="meta">{" · ".join(_html.escape(str(f)) for f in facts)}</div>' if facts else ""
+        about_bits.append(
+            f"{name} serves clients within about {v['radius_miles']} miles of {city or 'the base area'}."
+        )
+    if v["experience_years"]:
+        about_bits.append(f"Experience listed on the profile: {v['experience_years']} years.")
+    if total_reviews:
+        about_bits.append(
+            f"Rated {avg_rating:.1f} out of 5 from {total_reviews} client review{'s' if total_reviews != 1 else ''} on Ono-Fix."
+        )
+    generated_about = " ".join(about_bits)
 
-    pic = v["picture"]
-    img_tag = (
-        f'<img src="{_html.escape(pic)}" alt="{_html.escape(h1)}" width="96" height="96" '
-        f'style="width:96px;height:96px;border-radius:50%;object-fit:cover;float:left;margin:0 18px 12px 0">'
-        if pic else ""
-    )
     bio = v["bio"]
     if len(bio) > 900:
         bio = bio[:900].rstrip() + "…"
-    bio_html = f'<h2>About {_html.escape(v["name"])}</h2><p>{_html.escape(bio)}</p>' if bio else ""
-
-    services_html = ""
-    if v["services"]:
-        lis = "".join(f"<li>{_html.escape(s)}</li>" for s in v["services"])
-        services_html = f'<h2>Services offered</h2><ul class="links">{lis}</ul>'
-
-    area_bits = []
-    if v["city"]:
-        area_bits.append(f'Based in <strong>{_html.escape(v["city"])}, {_html.escape(v["state"] or "")}</strong>.')
-    if v["radius_miles"]:
-        area_bits.append(f"Works within about {v['radius_miles']} miles of the service area.")
-    area_html = (
-        f'<h2>Service area</h2><p>{" ".join(area_bits)}</p>'
-        if area_bits else '<h2>Service area</h2><p>Serves local clients in the area.</p>'
+    about_html = (
+        '<section class="tp-section" id="about">'
+        f'<h2>About {esc(name)}</h2>'
+        + (f'<p>{esc(bio)}</p>' if bio else "")
+        + f'<p>{esc(generated_about)}</p></section>'
     )
 
+    # ── Hero ──
+    pic = v["picture"]
+    if pic:
+        img_src = ("https://ono-fix.com" + pic) if pic.startswith("/") else pic
+        alt_hero = f"{name}, {v['title'].lower()}" + (f" in {where}" if where else "")
+        avatar_html = (
+            f'<img class="tp-avatar" src="{esc(img_src)}" alt="{esc(alt_hero)}" '
+            'width="92" height="92" loading="eager">'
+        )
+    else:
+        avatar_html = f'<div class="tp-avatar-ph" aria-hidden="true">{esc(name[:1].upper())}</div>'
+    chips = []
+    if v["verified"]:
+        chips.append("<li>✓ ID verified</li>")
+    if total_reviews:
+        chips.append(f'<li>★ {avg_rating:.1f} ({total_reviews} review{"s" if total_reviews != 1 else ""})</li>')
+    if v["radius_miles"]:
+        chips.append(f"<li>Works within {v['radius_miles']} mi</li>")
+    if v["experience_years"]:
+        chips.append(f"<li>{esc(str(v['experience_years']))} yrs experience</li>")
+    if v["member_since"]:
+        chips.append(f"<li>On Ono-Fix since {esc(v['member_since'])}</li>")
+    chips_html = f'<ul class="tp-chips">{"".join(chips)}</ul>' if chips else ""
+    crumbs = (
+        '<nav class="tp-crumbs" aria-label="Breadcrumb">'
+        '<a href="/">Home</a> <span class="sep">/</span> '
+        '<a href="/taskers">Taskers</a> <span class="sep">/</span> '
+        f'<span style="color:#64748b">{esc(name)}</span></nav>'
+    )
+    hero_html = (
+        crumbs
+        + '<section class="tp-hero">'
+        + avatar_html
+        + '<div class="tp-hero-body">'
+        + f'<h1>{esc(h1)}</h1>'
+        + chips_html
+        + f'<a class="cta-btn" href="{esc(book_base)}">Book {esc(name)} →</a>'
+        + '</div></section>'
+    )
+
+    # ── Services: H3 per service, short description and its own Book button ──
+    svc_html = ""
+    if v["service_items"]:
+        cards = []
+        for it in v["service_items"]:
+            sname = it["name"]
+            href = book_base + (f"&cat={_quote(it['cat'])}" if it["cat"] else "") + f"&skill={_quote(sname)}"
+            cards.append(
+                '<div class="svc-card">'
+                f'<h3>{esc(sname)}</h3>'
+                f'<p>{esc(it["desc"])}</p>'
+                f'<a class="svc-btn" href="{esc(href)}">Book {esc(sname)}</a>'
+                '</div>'
+            )
+        svc_html = (
+            '<section class="tp-section" id="services">'
+            f'<h2>Services offered by {esc(name)}</h2>'
+            f'<p class="lead">Pick a service to start a booking with {esc(name)} and the service already selected.</p>'
+            f'<div class="svc-grid">{"".join(cards)}</div></section>'
+        )
+
+    # ── Portfolio: real photos added by the pro ──
+    portfolio_html = ""
+    if v["photos"]:
+        figs = "".join(
+            f'<figure class="shot"><img src="{esc(ph["src"])}" alt="{esc(ph["alt"])}" '
+            'loading="lazy" width="400" height="300">'
+            f'<figcaption>{esc(ph["caption"])}</figcaption></figure>'
+            for ph in v["photos"]
+        )
+        portfolio_html = (
+            '<section class="tp-section" id="work">'
+            '<h2>Work photos</h2>'
+            f'<p class="lead">Photos added by {esc(name)}.</p>'
+            f'<div class="shots">{figs}</div></section>'
+        )
+
+    # ── Areas I serve ──
+    area_lead = []
+    if where:
+        area_lead.append(f"Based in {where}.")
+    if v["radius_miles"]:
+        area_lead.append(f"Serves clients within about {v['radius_miles']} miles.")
+    area_msg = " ".join(area_lead) or "Serves local clients in the area."
+    area_items = "".join(f"<li>{esc(x)}</li>" for x in v["areas"])
+    area_html = (
+        '<section class="tp-section" id="areas">'
+        '<h2>Areas I serve</h2>'
+        f'<p>{esc(area_msg)}</p>'
+        + (f'<ul class="tp-chips">{area_items}</ul>' if area_items else "")
+        + '</section>'
+    )
+
+    # ── Real client reviews: rating, date and service category ──
     reviews_html = ""
-    if reviews:
+    if total_reviews:
+        ordered = sorted(reviews, key=lambda x: str(x.get("created_at") or ""), reverse=True)
         items = []
-        for r in sorted(reviews, key=lambda x: str(x.get("created_at") or ""), reverse=True)[:5]:
-            rating = max(0, min(5, int(round(float(r.get("rating") or 0)))))
+        for r in ordered[:8]:
+            try:
+                rating = max(0, min(5, int(round(float(r.get("rating") or 0)))))
+            except Exception:
+                rating = 0
             stars = "★" * rating + "☆" * (5 - rating)
+            cid = review_cats.get(r.get("booking_id") or "")
+            cat_txt = (cat_names.get(cid) or _SEO_CATEGORY_TITLES.get(cid) or "").strip()
+            date_txt = _seo_date_label(r.get("created_at"))
+            meta_bits = [x for x in (cat_txt, date_txt) if x]
+            meta_html = (
+                f'<span class="rev-meta">{" · ".join(esc(x) for x in meta_bits)}</span>'
+                if meta_bits else ""
+            )
             comment = " ".join(str(r.get("comment") or "").split())[:300]
-            if not comment:
-                continue
+            comment_html = f'<p style="margin:4px 0 0">{esc(comment)}</p>' if comment else ""
             items.append(
-                f'<li style="margin:10px 0"><strong style="color:#f59e0b">{stars}</strong> '
-                f'{_html.escape(comment)}</li>'
+                f'<li class="rev"><strong style="color:#f59e0b;letter-spacing:1px">{stars}</strong>'
+                f'{meta_html}{comment_html}</li>'
             )
-        if items:
-            reviews_html = (
-                f'<h2>Client reviews</h2><ul class="links" style="list-style:none;padding-left:0">{"".join(items)}</ul>'
-            )
+        more_html = (
+            f'<p class="meta">Showing the {len(items)} most recent of {total_reviews} reviews.</p>'
+            if total_reviews > len(items) else ""
+        )
+        reviews_html = (
+            '<section class="tp-section" id="reviews">'
+            '<h2>Client reviews</h2>'
+            f'<p><strong>{avg_rating:.1f} ★</strong> from {total_reviews} client '
+            f'review{"s" if total_reviews != 1 else ""} on Ono-Fix.</p>'
+            f'<ul class="rev-list">{"".join(items)}</ul>{more_html}</section>'
+        )
+
+    # ── FAQ, built from the same real profile data ──
+    faq = []
+    if svc_names:
+        more = f" and {len(svc_names) - 6} more services" if len(svc_names) > 6 else ""
+        faq.append((
+            f"What services does {name} offer?",
+            f"{name} offers {_seo_join(svc_names[:6])}{more}, listed on this profile.",
+        ))
+    if where:
+        ans = f"{name} is based in {where}"
+        if v["radius_miles"]:
+            ans += f" and serves clients within about {v['radius_miles']} miles"
+        if len(v["areas"]) > 1:
+            ans += f". Listed service areas: {', '.join(v['areas'][:8])}"
+        faq.append((f"What areas does {name} serve?", ans + "."))
+    faq.append((
+        f"How can I book {name}?",
+        f"Choose a service on this page or press Book {name} to open the Ono-Fix booking form with "
+        f"{name} already selected. Describe the job, pick a date and time, and check the price before you confirm.",
+    ))
+    faq.append((
+        "Can I add photos of my project?",
+        "Yes. You can add photos of the job in the Ono-Fix booking form to help the pro understand the work.",
+    ))
+    faq_html = (
+        '<section class="tp-section" id="faq"><h2>Frequently asked questions</h2><div class="faq">'
+        + "".join(f"<h3>{esc(q)}</h3><p>{esc(a)}</p>" for q, a in faq)
+        + "</div></section>"
+    )
 
     # Internal links: related category landing pages for the pro's services.
     related_cats = []
@@ -10444,7 +10834,7 @@ async def taskers_render_one(slug: str, request: Request):
     related_cats_html = ""
     if related_cats:
         lis = "".join(
-            f'<li><a href="/services/{_html.escape(s)}">{_html.escape(n)}</a></li>'
+            f'<li><a href="/services/{esc(s)}">{esc(n)}</a></li>'
             for s, n in related_cats[:8]
         )
         related_cats_html = f'<h2>Related services on Ono-Fix</h2><ul class="links">{lis}</ul>'
@@ -10456,93 +10846,109 @@ async def taskers_render_one(slug: str, request: Request):
     others_html = ""
     if others:
         lis = "".join(
-            f'<li><a href="/taskers/{_html.escape(x["slug"])}">'
-            f'{_html.escape(x["name"])} – {_html.escape(x["title"])}'
-            f'{" in " + _html.escape(x["city"] + ", " + (x["state"] or "")) if x["city"] else ""}</a></li>'
+            f'<li><a href="/taskers/{esc(x["slug"])}">'
+            f'{esc(x["name"])} – {esc(x["title"])}'
+            f'{" in " + esc(x["city"] + ", " + (x["state"] or "")) if x["city"] else ""}</a></li>'
             for x in others
         )
         others_html = f'<h2>Other pros on Ono-Fix</h2><ul class="links">{lis}</ul>'
 
-    crumbs = (
-        '<nav style="font-size:14px;margin-bottom:14px">'
-        '<a href="/" style="color:#64748b;text-decoration:none">Home</a> '
-        '<span style="color:#94a3b8">/</span> '
-        '<a href="/taskers" style="color:#64748b;text-decoration:none">Taskers</a> '
-        '<span style="color:#94a3b8">/</span> '
-        f'<span style="color:#64748b">{_html.escape(v["name"])}</span></nav>'
-    )
-    book_href = f"/executor/{_html.escape(uid)}?book=1"
     cta_block = (
-        '<div class="cta-block">'
-        f'<h3>Book {_html.escape(v["name"])}</h3>'
-        f'<p>Start a booking with {_html.escape(v["name"])} already selected. Describe the job or snap a '
-        'photo, pick a time, and see upfront pricing before any work starts.</p>'
-        f'<a class="cta-btn" href="{book_href}">Book {_html.escape(v["name"])} →</a>'
+        '<div class="cta-block" id="book">'
+        f'<h3>Book {esc(name)}</h3>'
+        f'<p>Start a booking with {esc(name)} already selected. Describe the job or add a photo, '
+        'pick a time, and see upfront pricing before any work starts.</p>'
+        f'<a class="cta-btn" href="{esc(book_base)}">Book {esc(name)} →</a>'
         '</div>'
         '<p style="margin-top:16px"><a href="/taskers">See all local taskers →</a></p>'
     )
 
     body = (
-        f'{crumbs}'
-        f'<h1>{_html.escape(h1)}</h1>'
-        f'{img_tag}'
-        f'{meta_line}'
-        f'{bio_html}'
-        f'{services_html}'
-        f'{area_html}'
-        f'{reviews_html}'
-        f'{related_cats_html}'
-        f'{cta_block}'
-        f'{others_html}'
+        hero_html + about_html + svc_html + portfolio_html + area_html
+        + reviews_html + faq_html + related_cats_html + cta_block + others_html
     )
 
+    # Structured data: ProfilePage + Person + Service (with offer catalog) + BreadcrumbList.
     person = {
         "@type": "Person",
-        "name": v["name"],
+        "@id": canonical + "#person",
+        "name": name,
         "jobTitle": v["title"],
         "url": canonical,
-        "description": meta_desc[:300],
+        "description": generated_about[:300],
         "worksFor": {"@type": "Organization", "name": "Ono-Fix", "url": "https://ono-fix.com"},
     }
     if pic:
-        person["image"] = pic
-    if v["city"]:
+        person["image"] = ("https://ono-fix.com" + pic) if pic.startswith("/") else pic
+    if city:
         person["address"] = {
             "@type": "PostalAddress",
-            "addressLocality": v["city"],
-            "addressRegion": v["state"] or "",
+            "addressLocality": city,
+            "addressRegion": state or "",
             "addressCountry": "US",
         }
-    if v["services"]:
-        person["knowsAbout"] = v["services"][:10]
+    if svc_names:
+        person["knowsAbout"] = svc_names[:10]
     if total_reviews:
         person["aggregateRating"] = {
             "@type": "AggregateRating",
             "ratingValue": avg_rating,
             "reviewCount": total_reviews,
         }
+    service_ld = {
+        "@type": "Service",
+        "@id": canonical + "#service",
+        "serviceType": v["title"],
+        "name": f"{v['title']} in {where}" if where else v["title"],
+        "provider": {"@id": canonical + "#person"},
+        "url": canonical,
+    }
+    if city:
+        service_ld["areaServed"] = {
+            "@type": "City", "name": city, "addressRegion": state or "", "addressCountry": "US",
+        }
+    if svc_names:
+        service_ld["hasOfferCatalog"] = {
+            "@type": "OfferCatalog",
+            "name": f"Services by {name}",
+            "itemListElement": [
+                {"@type": "Offer", "itemOffered": {"@type": "Service", "name": s}}
+                for s in svc_names[:24]
+            ],
+        }
     ld = {
         "@context": "https://schema.org",
-        "@type": "ProfilePage",
-        "url": canonical,
-        "name": h1,
-        "mainEntity": person,
-        "breadcrumb": {
-            "@type": "BreadcrumbList",
-            "itemListElement": [
-                {"@type": "ListItem", "position": 1, "name": "Home", "item": "https://ono-fix.com/"},
-                {"@type": "ListItem", "position": 2, "name": "Taskers", "item": "https://ono-fix.com/taskers"},
-                {"@type": "ListItem", "position": 3, "name": v["name"], "item": canonical},
-            ],
-        },
+        "@graph": [
+            {
+                "@type": "ProfilePage",
+                "@id": canonical + "#page",
+                "url": canonical,
+                "name": seo_title,
+                "description": meta_desc,
+                "mainEntity": {"@id": canonical + "#person"},
+                "breadcrumb": {"@id": canonical + "#breadcrumbs"},
+            },
+            person,
+            service_ld,
+            {
+                "@type": "BreadcrumbList",
+                "@id": canonical + "#breadcrumbs",
+                "itemListElement": [
+                    {"@type": "ListItem", "position": 1, "name": "Home", "item": "https://ono-fix.com/"},
+                    {"@type": "ListItem", "position": 2, "name": "Taskers", "item": "https://ono-fix.com/taskers"},
+                    {"@type": "ListItem", "position": 3, "name": name, "item": canonical},
+                ],
+            },
+        ],
     }
     html_out = _render_blog_shell(
-        title=h1,
+        title=seo_title,
         description=meta_desc,
         canonical=canonical,
         body_html=body,
-        og_image=pic or "https://ono-fix.com/onofix-og-v2.png",
+        og_image="https://ono-fix.com/onofix-og-v2.png",
         ld_override=ld,
+        extra_css=_SEO_PROFILE_CSS,
     )
     return HTMLResponse(content=html_out)
 

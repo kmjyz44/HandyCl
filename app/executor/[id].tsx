@@ -66,7 +66,7 @@ interface Review {
 }
 
 export default function ExecutorProfile() {
-  const { id, preview, book } = useLocalSearchParams<{ id: string; preview?: string; book?: string }>();
+  const { id, preview, book, cat, skill } = useLocalSearchParams<{ id: string; preview?: string; book?: string; cat?: string; skill?: string }>();
   const router = useRouter();
   const isPreview = preview === '1';
   const [profile, setProfile] = useState<ExecutorProfile | null>(null);
@@ -107,7 +107,13 @@ export default function ExecutorProfile() {
     // Deep link from the public profile page (/executor/<id>?book=1):
     // open the normal booking flow with this pro already selected.
     if (book === '1' && !isPreview && profileData && !profileData?.user?.search_paused) {
-      bookExecutor(profileData, pricingData, profileData?.availability || []);
+      bookExecutor(
+        profileData,
+        pricingData,
+        profileData?.availability || [],
+        typeof skill === 'string' ? skill : '',
+        typeof cat === 'string' ? cat : '',
+      );
     }
   };
 
@@ -126,7 +132,13 @@ export default function ExecutorProfile() {
     return stars;
   };
 
-  const bookExecutor = (profileArg?: ExecutorProfile | null, pricingArg?: any, availabilityArg?: AvailabilitySlot[]) => {
+  const bookExecutor = (
+    profileArg?: ExecutorProfile | null,
+    pricingArg?: any,
+    availabilityArg?: AvailabilitySlot[],
+    serviceArg?: string,
+    categoryArg?: string,
+  ) => {
     const prof: any = profileArg ?? profile;
     const pr: any = pricingArg !== undefined ? pricingArg : pricing;
     const avail: AvailabilitySlot[] = availabilityArg ?? availability;
@@ -146,7 +158,13 @@ export default function ExecutorProfile() {
         .map((sk: any) => sk.category_id)
     )).join(',');
     const pic = picture.startsWith('data:') ? '' : picture;
-    router.push(`/(tabs)?bookProvider=${encodeURIComponent(providerId)}&providerName=${encodeURIComponent(name)}&providerRate=${encodeURIComponent(String(rate))}&providerPicture=${encodeURIComponent(pic)}&providerDays=${encodeURIComponent(days)}&providerDates=${encodeURIComponent(freeDates)}&providerCats=${encodeURIComponent(cats)}&providerMinHours=${encodeURIComponent(String(minHours))}` as any);
+    // Optional pre-selected service (from a public profile service button).
+    const bookService = String(serviceArg !== undefined ? serviceArg : (typeof skill === 'string' ? skill : '')).trim();
+    const bookCat = String(categoryArg !== undefined ? categoryArg : (typeof cat === 'string' ? cat : '')).trim();
+    const serviceParams = bookService
+      ? `&providerSkill=${encodeURIComponent(bookService)}&providerCat=${encodeURIComponent(bookCat)}`
+      : '';
+    router.push(`/(tabs)?bookProvider=${encodeURIComponent(providerId)}&providerName=${encodeURIComponent(name)}&providerRate=${encodeURIComponent(String(rate))}&providerPicture=${encodeURIComponent(pic)}&providerDays=${encodeURIComponent(days)}&providerDates=${encodeURIComponent(freeDates)}&providerCats=${encodeURIComponent(cats)}&providerMinHours=${encodeURIComponent(String(minHours))}${serviceParams}` as any);
   };
 
   const contactExecutor = () => {
